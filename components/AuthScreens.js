@@ -1,0 +1,142 @@
+import { useState } from 'react';
+import { sb } from '../lib/supabase';
+import { TEAM_COMMS, dig } from './utils';
+
+export function Auth({ say, onNeedRequest, onDone }) {
+  const [m, setM] = useState('in');
+  const [f, setF] = useState({ email: '', pw: '', nid: '' });
+  const [b, setB] = useState(false);
+  const set = k => e => setF({ ...f, [k]: e.target.value });
+
+  const go = async e => {
+    e.preventDefault();
+    setB(true);
+    if (m === 'in') {
+      const { error } = await sb.auth.signInWithPassword({ email: f.email.trim(), password: f.pw });
+      if (error) say('الإيميل أو الباسورد غير صحيح');
+    } else {
+      const nid = dig(f.nid);
+      if (!/^\d{14}$/.test(nid)) { say('الرقم القومي لازم 14 رقم'); return setB(false); }
+      if (f.pw.length < 6) { say('الباسورد 6 أحرف على الأقل'); return setB(false); }
+      const { data, error } = await sb.auth.signUp({ email: f.email.trim(), password: f.pw });
+      if (error) { say(error.message); return setB(false); }
+      if (!data.session) {
+        say('تم إنشاء الحساب — تأكد من تفعيل الإيميل أو إطفاء Confirm email من إعدادات Supabase');
+      } else {
+        const r = await sb.rpc('register_profile', { p_nid: nid });
+        if (r.error) say(r.error.message);
+        else if (r.data === 'not_in_roster') {
+          onNeedRequest(nid);
+          await onDone();
+        } else {
+          await onDone();
+        }
+      }
+    }
+    setB(false);
+  };
+
+  return (
+    <form className="center card anim-up" onSubmit={go} style={{ padding: 22 }}>
+      <img src="/logo.png" alt="شعار الفريق" className="logo-hero" />
+      <h2 style={{ margin: '6px 0 14px', color: 'var(--navy)' }}>
+        {m === 'in' ? 'تسجيل الدخول' : 'إنشاء حساب جديد'}
+      </h2>
+      {m === 'up' && (
+        <>
+          <label>الرقم القومي (14 رقم)</label>
+          <input inputMode="numeric" placeholder="مثال: 30105010201693" value={f.nid} onChange={set('nid')} />
+        </>
+      )}
+      <label>البريد الإلكتروني (Gmail)</label>
+      <input type="email" placeholder="name@gmail.com" value={f.email} onChange={set('email')} required />
+      <label>كلمة المرور</label>
+      <input type="password" placeholder="••••••••" value={f.pw} onChange={set('pw')} required />
+      <button type="submit" className="btn big" disabled={b}>
+        {b ? 'جاري التنفيذ…' : m === 'in' ? 'دخول' : 'إنشاء الحساب'}
+      </button>
+      <button
+        type="button"
+        className="btn ghost"
+        style={{ width: '100%', marginTop: 10 }}
+        onClick={() => setM(m === 'in' ? 'up' : 'in')}
+      >
+        {m === 'in' ? 'ليس لديك حساب؟ سجّل الآن' : 'لديك حساب بالفعل؟ تسجيل الدخول'}
+      </button>
+    </form>
+  );
+}
+
+export function LinkNid({ say, out, initialNid, onDone }) {
+  const [nid, setNid] = useState(initialNid || '');
+  const [askDetails, setAskDetails] = useState(!!initialNid);
+  const [f, setF] = useState({ name: '', year: '', faculty: '', whatsapp: '', committee: 'OC' });
+  const [b, setB] = useState(false);
+  const set = k => e => setF({ ...f, [k]: e.target.value });
+
+  const checkNid = async () => {
+    const clean = dig(nid);
+    if (!/^\d{14}$/.test(clean)) return say('الرقم القومي لازم 14 رقم');
+    setB(true);
+    const { data, error } = await sb.rpc('register_profile', { p_nid: clean });
+    setB(false);
+    if (error) return say(error.message);
+    if (data === 'not_in_roster') {
+      setAskDetails(true);
+      say('رقمك غير مسجل بقاعدة البيانات — أكمل بياناتك لإرسال طلب للـ High Board');
+    } else {
+      onDone();
+    }
+  };
+
+  const sendReq = async () => {
+    const clean = dig(nid);
+    if (!/^\d{14}$/.test(clean)) return say('الرقم القومي لازم 14 رقم');
+    if (f.name.trim().length < 2) return say('اكتب الاسم بالكامل');
+    setB(true);
+    const { error } = await sb.rpc('submit_registration_request', {
+      p_nid: clean,
+      p_name: f.name,
+      p_year: f.year,
+      p_faculty: f.faculty,
+      p_whatsapp: dig(f.whatsapp),
+      p_committee: f.committee
+    });
+    setB(false);
+    if (error) return say(error.message);
+    say('تم إرسال طلبك للـ High Board بنجاح ✅');
+    onDone();
+  };
+
+  return (
+    <div className="center card anim-up" style={{ textAlign: 'right', padding: 20 }}>
+      <h3 style={{ textAlign: 'center', marginTop: 0 }}>
+        {askDetails ? 'طلب انضمام لقاعدة البيانات' : 'اربط حسابك ببياناتك'}
+      </h3>
+      {askDetails && (
+        <div className="card warn" style={{ marginBottom: 12 }}>
+          رقمك القومي غير موجود في قاعدة البيانات الحالية. اكتب بياناتك وهيتبعت طلب للـ High Board لإضافتك والموافقة على عضويتك.
+        </div>
+      )}
+      <label>الرقم القومي (14 رقم)</label>
+      <input inputMode="numeric" value={nid} onChange={e => setNid(e.target.value)} />
+      {!askDetails ? (
+        <button className="btn big" disabled={b} onClick={checkNid}>التحقق والربط</button>
+      ) : (
+        <>
+          <label>الاسم رباعي</label><input value={f.name} onChange={set('name')} />
+          <label>الكلية</label><input value={f.faculty} onChange={set('faculty')} />
+          <label>الفرقة</label><input value={f.year} onChange={set('year')} />
+          <label>رقم الواتساب</label><input inputMode="tel" placeholder="01xxxxxxxxx" value={f.whatsapp} onChange={set('whatsapp')} />
+          <label>اللجنة</label>
+          <select value={f.committee} onChange={set('committee')}>
+            {TEAM_COMMS.map(c => <option key={c}>{c}</option>)}
+            <option value="High Board">High Board</option>
+          </select>
+          <button className="btn big" disabled={b} onClick={sendReq}>إرسال الطلب للـ High Board</button>
+        </>
+      )}
+      <div style={{ textAlign: 'center', marginTop: 12 }}>{out}</div>
+    </div>
+  );
+}

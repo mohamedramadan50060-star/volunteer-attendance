@@ -1,21 +1,21 @@
--- شغّل الملف ده كله في Supabase > SQL Editor
+-- شغّل الملف ده كله في Supabase > SQL Editor لإنشاء قاعدة البيانات من البداية
 create table roster(
   national_id text primary key,
   name text not null,
   year text,
   faculty text,
   whatsapp text,
-  committee text check (committee in ('OC','HR','Media'))
+  committee text check (committee in ('OC','HR','Media','High Board'))
 );
 
 create table profiles(
   id uuid primary key references auth.users on delete cascade,
-  national_id text unique not null references roster(national_id),
+  national_id text unique not null references roster(national_id) on update cascade,
   name text,
   year text,
   faculty text,
   whatsapp text,
-  committee text check (committee in ('OC','HR','Media')),
+  committee text check (committee in ('OC','HR','Media','High Board')),
   role text not null default 'member' check (role in ('member','head','high_board')),
   status text not null default 'pending' check (status in ('pending','approved','rejected')),
   created_at timestamptz default now()
@@ -29,7 +29,7 @@ create table registration_requests(
   year text,
   faculty text,
   whatsapp text,
-  committee text check (committee in ('OC','HR','Media')),
+  committee text check (committee in ('OC','HR','Media','High Board')),
   status text not null default 'pending' check (status in ('pending','approved','rejected')),
   reviewed_by uuid references profiles(id) on delete set null,
   reviewed_at timestamptz,
@@ -43,6 +43,8 @@ create table events(
   start_date date not null,
   end_date date not null,
   late_time time,
+  target_scope text not null default 'ALL' check (target_scope in ('ALL','OC','HR','Media','BOARD')),
+  track_checkout boolean not null default false,
   created_by uuid references profiles(id) on delete set null,
   created_at timestamptz default now()
 );
@@ -57,6 +59,7 @@ create table event_days(
 create table qr_tokens(
   token text primary key,
   day_id uuid not null references event_days on delete cascade,
+  kind text not null default 'in' check (kind in ('in','out')),
   expires_at timestamptz not null
 );
 
@@ -64,7 +67,9 @@ create table attendance(
   day_id uuid references event_days on delete cascade,
   member_id uuid references profiles on delete cascade,
   scanned_at timestamptz default now(),
+  checked_out_at timestamptz,
   status text not null check (status in ('present','late')),
+  device_id text,
   primary key(day_id, member_id)
 );
 
@@ -76,11 +81,32 @@ create table excused(
   primary key(day_id, member_id)
 );
 
--- إضافة بيانات High Board الأساسية في جدول الأعضاء
+create table excuse_requests(
+  day_id uuid references event_days on delete cascade,
+  member_id uuid references profiles on delete cascade,
+  reason text not null,
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  reviewed_by uuid references profiles(id) on delete set null,
+  reviewed_at timestamptz,
+  created_at timestamptz default now(),
+  primary key(day_id, member_id)
+);
+
+-- فهارس لتسريع الاستعلامات
+create index idx_attendance_member_id on attendance(member_id);
+create index idx_events_created_by on events(created_by);
+create index idx_excused_member_id on excused(member_id);
+create index idx_excused_by on excused(by);
+create index idx_qr_tokens_day_id on qr_tokens(day_id);
+create index idx_reg_requests_reviewed_by on registration_requests(reviewed_by);
+create index idx_excuse_requests_member_id on excuse_requests(member_id);
+create index idx_excuse_requests_reviewed_by on excuse_requests(reviewed_by);
+
+-- بيانات High Board الأساسية
 insert into roster(national_id, name, year, faculty, whatsapp, committee)
-values ('30105010201693', 'محمد رمضان عطية', 'الرابعة', 'الزراعة', null, null)
+values ('30105010201693', 'محمد رمضان عطية', 'الرابعة', 'الزراعة', null, 'High Board')
 on conflict (national_id) do update
-set name = excluded.name, year = excluded.year, faculty = excluded.faculty;
+set name = excluded.name, year = excluded.year, faculty = excluded.faculty, committee = excluded.committee;
 
 create function my_role() returns text
 language sql stable security definer set search_path=public as
@@ -98,6 +124,15 @@ $$ select exists (
     and lower(email) = 'mohamed.ramadan50060@gmail.com'
 ) $$;
 
+create function member_in_event(p_role text, p_comm text, p_scope text) returns boolean
+language sql immutable as $$
+  select case
+    when coalesce(p_scope, 'ALL') = 'ALL' then true
+    when p_scope = 'BOARD' then (coalesce(p_role, 'member') in ('head', 'high_board') or p_comm = 'High Board')
+    else p_comm = p_scope
+  end
+$$;
+
 alter table roster enable row level security;
 alter table profiles enable row level security;
 alter table registration_requests enable row level security;
@@ -106,33 +141,52 @@ alter table event_days enable row level security;
 alter table qr_tokens enable row level security;
 alter table attendance enable row level security;
 alter table excused enable row level security;
+alter table excuse_requests enable row level security;
 
-create policy r_hb on roster for all to authenticated
+-- سياسات موحدة بدون تكرار لكل عملية
+create policy r_hb_all on roster for all to authenticated
   using (my_role() = 'high_board') with check (my_role() = 'high_board');
 
-create policy p_self_sel on profiles for select to authenticated
-  using (id = (select auth.uid()));
-create policy p_self_upd on profiles for update to authenticated
-  using (id = (select auth.uid())) with check (id = (select auth.uid()));
-create policy p_staff_sel on profiles for select to authenticated
-  using (my_role() = 'high_board' or (my_role() = 'head' and committee = my_committee()));
-create policy p_hb on profiles for all to authenticated
-  using (my_role() = 'high_board') with check (my_role() = 'high_board');
+create policy p_sel on profiles for select to authenticated
+  using (
+    id = (select auth.uid())
+    or my_role() = 'high_board'
+    or (my_role() = 'head' and committee = my_committee())
+  );
+create policy p_ins on profiles for insert to authenticated
+  with check (my_role() = 'high_board');
+create policy p_upd on profiles for update to authenticated
+  using (id = (select auth.uid()) or my_role() = 'high_board')
+  with check (id = (select auth.uid()) or my_role() = 'high_board');
+create policy p_del on profiles for delete to authenticated
+  using (my_role() = 'high_board');
 
-create policy rr_self_sel on registration_requests for select to authenticated
-  using (id = (select auth.uid()));
-create policy rr_hb on registration_requests for all to authenticated
+create policy rr_sel on registration_requests for select to authenticated
+  using (id = (select auth.uid()) or my_role() = 'high_board');
+create policy rr_ins on registration_requests for insert to authenticated
+  with check (my_role() = 'high_board');
+create policy rr_upd on registration_requests for update to authenticated
   using (my_role() = 'high_board') with check (my_role() = 'high_board');
+create policy rr_del on registration_requests for delete to authenticated
+  using (my_role() = 'high_board');
 
 create policy e_sel on events for select to authenticated
   using (my_role() is not null);
-create policy e_hb on events for all to authenticated
+create policy e_ins on events for insert to authenticated
+  with check (my_role() = 'high_board');
+create policy e_upd on events for update to authenticated
   using (my_role() = 'high_board') with check (my_role() = 'high_board');
+create policy e_del on events for delete to authenticated
+  using (my_role() = 'high_board');
 
 create policy d_sel on event_days for select to authenticated
   using (my_role() is not null);
-create policy d_hb on event_days for all to authenticated
+create policy d_ins on event_days for insert to authenticated
+  with check (my_role() = 'high_board');
+create policy d_upd on event_days for update to authenticated
   using (my_role() = 'high_board') with check (my_role() = 'high_board');
+create policy d_del on event_days for delete to authenticated
+  using (my_role() = 'high_board');
 
 create policy a_sel on attendance for select to authenticated
   using (
@@ -142,8 +196,12 @@ create policy a_sel on attendance for select to authenticated
       select 1 from profiles p where p.id = attendance.member_id and p.committee = my_committee()
     ))
   );
-create policy a_hb on attendance for all to authenticated
+create policy a_ins on attendance for insert to authenticated
+  with check (my_role() = 'high_board');
+create policy a_upd on attendance for update to authenticated
   using (my_role() = 'high_board') with check (my_role() = 'high_board');
+create policy a_del on attendance for delete to authenticated
+  using (my_role() = 'high_board');
 
 create policy x_sel on excused for select to authenticated
   using (
@@ -153,16 +211,40 @@ create policy x_sel on excused for select to authenticated
       select 1 from profiles p where p.id = excused.member_id and p.committee = my_committee()
     ))
   );
-create policy x_hb on excused for all to authenticated
+create policy x_ins on excused for insert to authenticated
+  with check (my_role() = 'high_board');
+create policy x_upd on excused for update to authenticated
   using (my_role() = 'high_board') with check (my_role() = 'high_board');
+create policy x_del on excused for delete to authenticated
+  using (my_role() = 'high_board');
 
--- العضو يعدل بياناته بس، مش الدور ولا الحالة ولا الرقم القومي
+create policy xr_sel on excuse_requests for select to authenticated
+  using (
+    member_id = (select auth.uid())
+    or my_role() = 'high_board'
+    or (my_role() = 'head' and exists (
+      select 1 from profiles p where p.id = excuse_requests.member_id and p.committee = my_committee()
+    ))
+  );
+create policy xr_del on excuse_requests for delete to authenticated
+  using (my_role() = 'high_board');
+
+-- قفل الدور والحالة واللجنة والرقم القومي على التعديل المباشر لغير High Board
 create function guard_profile() returns trigger
 language plpgsql security definer set search_path=public as $$
 begin
+  if current_setting('app.bypass_nid_guard', true) = '1' then
+    return new;
+  end if;
   if auth.uid() is not null and coalesce(my_role(), '') <> 'high_board'
-     and (new.role <> old.role or new.status <> old.status or new.national_id <> old.national_id or new.id <> old.id) then
-    raise exception 'غير مسموح';
+     and (
+       new.role is distinct from old.role
+       or new.status is distinct from old.status
+       or new.committee is distinct from old.committee
+       or new.national_id is distinct from old.national_id
+       or new.id is distinct from old.id
+     ) then
+    raise exception 'غير مسموح بتعديل الصلاحية أو اللجنة';
   end if;
   return new;
 end $$;
@@ -191,7 +273,7 @@ begin
     r.year,
     r.faculty,
     r.whatsapp,
-    r.committee,
+    case when v_hb then coalesce(r.committee, 'High Board') else r.committee end,
     case when v_hb then 'high_board' else 'member' end,
     case when v_hb then 'approved' else 'pending' end
   );
@@ -216,7 +298,9 @@ begin
   if auth.uid() is null then raise exception 'يجب تسجيل الدخول أولاً'; end if;
   if p_nid !~ '^\d{14}$' then raise exception 'الرقم القومي لازم 14 رقم'; end if;
   if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'اكتب الاسم بالكامل'; end if;
-  if p_committee not in ('OC', 'HR', 'Media') then raise exception 'اختر اللجنة'; end if;
+  if p_committee is not null and p_committee not in ('OC', 'HR', 'Media', 'High Board') then
+    raise exception 'اختر اللجنة';
+  end if;
   if exists (select 1 from profiles where national_id = p_nid or id = auth.uid()) then
     raise exception 'هذا الرقم القومي أو الحساب مسجل بالفعل';
   end if;
@@ -273,7 +357,7 @@ begin
       req.year,
       req.faculty,
       req.whatsapp,
-      req.committee,
+      case when v_is_hb then coalesce(req.committee, 'High Board') else req.committee end,
       case when v_is_hb then 'high_board' else 'member' end,
       'approved'
     )
@@ -296,59 +380,260 @@ begin
   end if;
 end $$;
 
-create function create_event(p_name text, p_place text, p_start date, p_end date, p_late time) returns uuid
+create function update_national_id(p_target_id uuid, p_new_nid text) returns void
 language plpgsql security definer set search_path=public as $$
-declare e uuid;
+declare
+  v_old_nid text;
 begin
-  if coalesce(my_role(), '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if auth.uid() is null then raise exception 'يجب تسجيل الدخول أولاً'; end if;
+  if p_target_id <> auth.uid() and coalesce(my_role(), '') <> 'high_board' then
+    raise exception 'غير مسموح';
+  end if;
+  if p_new_nid !~ '^\d{14}$' then
+    raise exception 'الرقم القومي لازم 14 رقم';
+  end if;
+  select national_id into v_old_nid from profiles where id = p_target_id;
+  if not found then raise exception 'الحساب غير موجود'; end if;
+  if v_old_nid = p_new_nid then return; end if;
+  if exists (select 1 from profiles where national_id = p_new_nid and id <> p_target_id) then
+    raise exception 'الرقم القومي الجديد مسجل لحساب آخر بالفعل';
+  end if;
+  if exists (select 1 from roster where national_id = p_new_nid) then
+    raise exception 'الرقم القومي الجديد موجود بالفعل في قاعدة البيانات لعضو آخر';
+  end if;
+  perform set_config('app.bypass_nid_guard', '1', true);
+  update roster set national_id = p_new_nid where national_id = v_old_nid;
+end $$;
+
+create function create_event(
+  p_name text,
+  p_place text,
+  p_start date,
+  p_end date,
+  p_late time,
+  p_target text default 'ALL',
+  p_checkout boolean default false
+) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare
+  e uuid;
+  v_role text := my_role();
+  v_target text := coalesce(p_target, 'ALL');
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if v_role = 'head' then
+    v_target := coalesce(my_committee(), 'ALL');
+  end if;
+  if v_target not in ('ALL', 'OC', 'HR', 'Media', 'BOARD') then
+    raise exception 'تحديد الفئة المستهدفة غير صحيح';
+  end if;
   if p_end < p_start or p_end - p_start > 60 then raise exception 'تواريخ غير صحيحة'; end if;
-  insert into events(name, place, start_date, end_date, late_time, created_by)
-  values(p_name, p_place, p_start, p_end, p_late, auth.uid()) returning id into e;
+  insert into events(name, place, start_date, end_date, late_time, target_scope, track_checkout, created_by)
+  values(p_name, p_place, p_start, p_end, p_late, v_target, coalesce(p_checkout, false), auth.uid()) returning id into e;
   insert into event_days(event_id, day)
   select e, g::date from generate_series(p_start::timestamp, p_end::timestamp, '1 day') g;
   return e;
 end $$;
 
-create function new_qr(p_day uuid) returns text
+create function new_qr(p_day uuid, p_kind text default 'in') returns text
 language plpgsql security definer set search_path=public as $$
-declare t text;
+declare
+  t text;
+  v_role text := my_role();
+  v_scope text;
+  v_checkout boolean;
 begin
-  if coalesce(my_role(), '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if p_kind not in ('in', 'out') then raise exception 'نوع الكود غير صحيح'; end if;
+  select e.target_scope, e.track_checkout into v_scope, v_checkout
+  from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
+  if not found then raise exception 'يوم الفاعلية غير موجود'; end if;
+  if p_kind = 'out' and not v_checkout then raise exception 'تسجيل الانصراف غير مفعل لهذه الفاعلية'; end if;
+  if v_role = 'head' and v_scope not in ('ALL', my_committee()) then
+    raise exception 'غير مسموح بعرض QR لفاعلية لجنة أخرى';
+  end if;
   delete from qr_tokens where expires_at < now();
   t := replace(gen_random_uuid()::text, '-', '');
-  insert into qr_tokens values(t, p_day, now() + interval '100 seconds');
+  insert into qr_tokens(token, day_id, kind, expires_at) values(t, p_day, p_kind, now() + interval '45 seconds');
   return t;
 end $$;
 
-create function scan(p_token text) returns text
+create function scan(p_token text, p_device_id text default null) returns text
 language plpgsql security definer set search_path=public as $$
-declare q qr_tokens; d date; l time; st text; cairo timestamp := now() at time zone 'Africa/Cairo';
+declare
+  q qr_tokens;
+  d date;
+  l time;
+  v_scope text;
+  st text;
+  v_role text := my_role();
+  v_comm text := my_committee();
+  v_dev text := nullif(trim(coalesce(p_device_id, '')), '');
+  cairo timestamp := now() at time zone 'Africa/Cairo';
 begin
-  if my_role() is null then raise exception 'حسابك لم يتم اعتماده بعد'; end if;
+  if v_role is null then raise exception 'حسابك لم يتم اعتماده بعد'; end if;
   select * into q from qr_tokens where token = p_token and expires_at > now();
   if not found then raise exception 'الكود غير صالح أو انتهت صلاحيته'; end if;
-  select ed.day, e.late_time into d, l from event_days ed join events e on e.id = ed.event_id where ed.id = q.day_id;
+  select ed.day, e.late_time, e.target_scope into d, l, v_scope
+  from event_days ed join events e on e.id = ed.event_id where ed.id = q.day_id;
   if d <> cairo::date then raise exception 'هذا الكود ليس لليوم الحالي'; end if;
+  if not member_in_event(v_role, v_comm, v_scope) then
+    raise exception 'هذه الفاعلية غير مخصصة للجنتك أو فئتك';
+  end if;
+
+  if v_dev is not null and exists (
+    select 1 from attendance where day_id = q.day_id and device_id = v_dev and member_id <> auth.uid()
+  ) then
+    raise exception 'تم استخدام هذا الجهاز لتسجيل حضور متطوع آخر اليوم';
+  end if;
+
+  if q.kind = 'out' then
+    update attendance
+    set checked_out_at = now()
+    where day_id = q.day_id and member_id = auth.uid() and checked_out_at is null;
+    if not found then
+      if exists (select 1 from attendance where day_id = q.day_id and member_id = auth.uid()) then
+        raise exception 'تم تسجيل انصرافك مسبقًا';
+      else
+        raise exception 'يجب تسجيل الحضور أولاً قبل مسح كود الانصراف';
+      end if;
+    end if;
+    return 'checked_out';
+  end if;
+
   st := case when l is not null and cairo::time > l then 'late' else 'present' end;
-  insert into attendance(day_id, member_id, status) values(q.day_id, auth.uid(), st);
+  insert into attendance(day_id, member_id, status, device_id) values(q.day_id, auth.uid(), st, v_dev);
   return st;
 exception when unique_violation then
   raise exception 'تم تسجيل حضورك مسبقًا';
 end $$;
 
-create function my_history() returns table(event_name text, place text, day date, status text, scanned_at timestamptz)
+create function manual_attendance(p_day uuid, p_member uuid, p_status text) returns void
+language plpgsql security definer set search_path=public as $$
+declare
+  v_role text := my_role();
+  v_target_comm text;
+  v_target_role text;
+  v_scope text;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if p_status not in ('present', 'late', 'checkout') then raise exception 'حالة غير صحيحة'; end if;
+  select committee, role into v_target_comm, v_target_role from profiles where id = p_member;
+  if not found then raise exception 'العضو غير مسجل بالتطبيق بعد'; end if;
+  if v_role = 'head' and v_target_comm is distinct from my_committee() then
+    raise exception 'غير مسموح بتعديل حضور لجنة أخرى';
+  end if;
+  select e.target_scope into v_scope from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
+  if not member_in_event(v_target_role, v_target_comm, v_scope) then
+    raise exception 'هذه الفاعلية غير مخصصة لهذا العضو';
+  end if;
+
+  if p_status = 'checkout' then
+    update attendance set checked_out_at = now()
+    where day_id = p_day and member_id = p_member and checked_out_at is null;
+    if not found then raise exception 'لم يسجل العضو حضوره أو تم تسجيل انصرافه بالفعل'; end if;
+    return;
+  end if;
+
+  insert into attendance(day_id, member_id, status) values(p_day, p_member, p_status)
+  on conflict (day_id, member_id) do update set status = excluded.status;
+  delete from excused where day_id = p_day and member_id = p_member;
+  update excuse_requests set status = 'approved', reviewed_by = auth.uid(), reviewed_at = now()
+  where day_id = p_day and member_id = p_member and status = 'pending';
+end $$;
+
+create function submit_excuse_request(p_day uuid, p_reason text) returns void
+language plpgsql security definer set search_path=public as $$
+declare
+  v_role text := my_role();
+  v_comm text := my_committee();
+  v_scope text;
+begin
+  if v_role is null then raise exception 'حسابك غير مفعل'; end if;
+  if length(trim(coalesce(p_reason, ''))) < 3 then raise exception 'اكتب سبب الاعتذار بوضوح'; end if;
+  select e.target_scope into v_scope from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
+  if not found then raise exception 'اليوم غير موجود'; end if;
+  if not member_in_event(v_role, v_comm, v_scope) then raise exception 'هذه الفاعلية غير مخصصة لك'; end if;
+  if exists (select 1 from attendance where day_id = p_day and member_id = auth.uid()) then
+    raise exception 'تم تسجيل حضورك لهذا اليوم بالفعل';
+  end if;
+  if exists (select 1 from excused where day_id = p_day and member_id = auth.uid()) then
+    raise exception 'تم اعتماد عذرك لهذا اليوم بالفعل';
+  end if;
+  insert into excuse_requests(day_id, member_id, reason, status, reviewed_by, reviewed_at)
+  values(p_day, auth.uid(), trim(p_reason), 'pending', null, null)
+  on conflict (day_id, member_id) do update
+  set reason = excluded.reason, status = 'pending', reviewed_by = null, reviewed_at = null;
+end $$;
+
+create function review_excuse_request(p_day uuid, p_member uuid, p_approve boolean) returns void
+language plpgsql security definer set search_path=public as $$
+declare
+  v_role text := my_role();
+  v_target_comm text;
+  v_reason text;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if v_role = 'head' then
+    select committee into v_target_comm from profiles where id = p_member;
+    if v_target_comm is distinct from my_committee() then
+      raise exception 'غير مسموح بمراجعة أعذار لجنة أخرى';
+    end if;
+  end if;
+  select reason into v_reason from excuse_requests where day_id = p_day and member_id = p_member and status = 'pending';
+  if not found then raise exception 'طلب العذر غير موجود أو تمت مراجعته'; end if;
+  if p_approve then
+    insert into excused(day_id, member_id, reason, by) values(p_day, p_member, v_reason, auth.uid())
+    on conflict (day_id, member_id) do update set reason = excluded.reason, by = excluded.by;
+    update excuse_requests set status = 'approved', reviewed_by = auth.uid(), reviewed_at = now()
+    where day_id = p_day and member_id = p_member;
+  else
+    update excuse_requests set status = 'rejected', reviewed_by = auth.uid(), reviewed_at = now()
+    where day_id = p_day and member_id = p_member;
+  end if;
+end $$;
+
+create function my_history() returns table(
+  day_id uuid,
+  event_name text,
+  place text,
+  day date,
+  target_scope text,
+  track_checkout boolean,
+  status text,
+  scanned_at timestamptz,
+  checked_out_at timestamptz,
+  hours numeric,
+  excuse_status text,
+  excuse_reason text
+)
 language sql stable security definer set search_path=public as $$
-  select e.name, e.place, d.day,
+  select
+    d.id,
+    e.name,
+    e.place,
+    d.day,
+    e.target_scope,
+    e.track_checkout,
     case when a.status is not null then a.status
          when x.member_id is not null then 'excused'
          when d.day < (now() at time zone 'Africa/Cairo')::date then 'absent'
          else 'open' end,
-    a.scanned_at
+    a.scanned_at,
+    a.checked_out_at,
+    case when a.checked_out_at is not null and a.scanned_at is not null
+         then round(extract(epoch from (a.checked_out_at - a.scanned_at)) / 3600.0, 2)
+         else 0 end,
+    xr.status,
+    coalesce(x.reason, xr.reason)
   from event_days d
   join events e on e.id = d.event_id
   left join attendance a on a.day_id = d.id and a.member_id = (select auth.uid())
   left join excused x on x.day_id = d.id and x.member_id = (select auth.uid())
-  where d.day <= (now() at time zone 'Africa/Cairo')::date and my_role() is not null
+  left join excuse_requests xr on xr.day_id = d.id and xr.member_id = (select auth.uid())
+  where d.day <= (now() at time zone 'Africa/Cairo')::date
+    and my_role() is not null
+    and member_in_event(my_role(), my_committee(), e.target_scope)
   order by d.day desc, a.scanned_at desc
 $$;
 
@@ -360,28 +645,51 @@ create function day_report(p_day uuid) returns table(
   faculty text,
   whatsapp text,
   committee text,
+  role text,
   status text,
   scanned_at timestamptz,
-  reason text
+  checked_out_at timestamptz,
+  hours numeric,
+  reason text,
+  excuse_request_status text,
+  excuse_request_reason text
 )
 language plpgsql stable security definer set search_path=public as $$
 #variable_conflict use_column
 declare
   v_role text := my_role();
   v_comm text := case when my_role() = 'head' then my_committee() else null end;
+  v_scope text;
 begin
   if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  select e.target_scope into v_scope from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
   return query
-  select p.id, r.national_id, coalesce(p.name, r.name), coalesce(p.year, r.year), coalesce(p.faculty, r.faculty),
-    coalesce(p.whatsapp, r.whatsapp), coalesce(p.committee, r.committee),
+  select
+    p.id,
+    r.national_id,
+    coalesce(p.name, r.name),
+    coalesce(p.year, r.year),
+    coalesce(p.faculty, r.faculty),
+    coalesce(p.whatsapp, r.whatsapp),
+    coalesce(p.committee, r.committee),
+    coalesce(p.role, 'member'),
     case when a.status is not null then a.status when x.member_id is not null then 'excused' else 'absent' end,
-    a.scanned_at, x.reason
+    a.scanned_at,
+    a.checked_out_at,
+    case when a.checked_out_at is not null and a.scanned_at is not null
+         then round(extract(epoch from (a.checked_out_at - a.scanned_at)) / 3600.0, 2)
+         else 0 end,
+    x.reason,
+    xr.status,
+    xr.reason
   from roster r
   left join profiles p on p.national_id = r.national_id
   left join attendance a on a.day_id = p_day and a.member_id = p.id
   left join excused x on x.day_id = p_day and x.member_id = p.id
+  left join excuse_requests xr on xr.day_id = p_day and xr.member_id = p.id
   where (v_role = 'high_board' or coalesce(p.committee, r.committee) = v_comm)
-  order by 7, 3;
+    and member_in_event(coalesce(p.role, 'member'), coalesce(p.committee, r.committee), v_scope)
+  order by 7 nulls last, 3;
 end $$;
 
 create function set_excused(p_day uuid, p_member uuid, p_reason text) returns void
@@ -399,14 +707,18 @@ begin
   end if;
   insert into excused values(p_day, p_member, p_reason, auth.uid())
   on conflict (day_id, member_id) do update set reason = excluded.reason, by = excluded.by;
+  update excuse_requests set status = 'approved', reviewed_by = auth.uid(), reviewed_at = now()
+  where day_id = p_day and member_id = p_member and status = 'pending';
 end $$;
 
-create function team_dashboard() returns jsonb
+create function team_dashboard(p_from date default null, p_to date default null) returns jsonb
 language plpgsql stable security definer set search_path=public as $$
 declare
   v_role text := my_role();
   v_comm text := case when my_role() = 'head' then my_committee() else null end;
   v_today date := (now() at time zone 'Africa/Cairo')::date;
+  v_from date := coalesce(p_from, date '2000-01-01');
+  v_to date := least(coalesce(p_to, v_today), v_today);
   v_result jsonb;
 begin
   if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
@@ -419,7 +731,7 @@ begin
       coalesce(p.year, r.year) as year,
       coalesce(p.faculty, r.faculty) as faculty,
       coalesce(p.whatsapp, r.whatsapp) as whatsapp,
-      coalesce(p.committee, r.committee, 'بدون لجنة') as committee,
+      coalesce(p.committee, r.committee, case when p.role = 'high_board' then 'High Board' else 'بدون لجنة' end) as committee,
       coalesce(p.role, 'member') as role,
       case when p.id is null then 'unregistered' else p.status end as account_status
     from roster r
@@ -427,10 +739,10 @@ begin
     where v_role = 'high_board' or coalesce(p.committee, r.committee) = v_comm
   ),
   active_days as (
-    select ed.id as day_id, ed.event_id, ed.day, e.name as event_name, e.place, e.start_date, e.end_date
+    select ed.id as day_id, ed.event_id, ed.day, e.name as event_name, e.place, e.start_date, e.end_date, e.target_scope, e.track_checkout
     from event_days ed
     join events e on e.id = ed.event_id
-    where ed.day <= v_today
+    where ed.day between v_from and v_to
   ),
   grid as (
     select
@@ -440,6 +752,7 @@ begin
       m.committee,
       m.faculty,
       m.year,
+      m.whatsapp,
       m.account_status,
       d.day_id,
       d.event_id,
@@ -450,9 +763,12 @@ begin
         when x.member_id is not null then 'excused'
         when d.day < v_today then 'absent'
         else 'open'
-      end as st
+      end as st,
+      case when a.checked_out_at is not null and a.scanned_at is not null
+           then round(extract(epoch from (a.checked_out_at - a.scanned_at)) / 3600.0, 2)
+           else 0 end as hrs
     from scoped_members m
-    cross join active_days d
+    join active_days d on member_in_event(m.role, m.committee, d.target_scope)
     left join attendance a on a.day_id = d.day_id and a.member_id = m.profile_id
     left join excused x on x.day_id = d.day_id and x.member_id = m.profile_id
   ),
@@ -463,13 +779,16 @@ begin
       (select count(*) from scoped_members where account_status = 'pending') as pending_accounts,
       (select count(*) from scoped_members where account_status = 'unregistered') as unregistered_members,
       (select count(*) from registration_requests where status = 'pending' and (v_role = 'high_board' or committee = v_comm)) as pending_requests,
-      (select count(*) from events) as total_events,
+      (select count(*) from excuse_requests xr join profiles p on p.id = xr.member_id
+       where xr.status = 'pending' and (v_role = 'high_board' or p.committee = v_comm)) as pending_excuses,
+      (select count(distinct event_id) from active_days) as total_events,
       (select count(*) from active_days) as total_days,
       count(*) filter (where st = 'present') as total_present,
       count(*) filter (where st = 'late') as total_late,
       count(*) filter (where st = 'excused') as total_excused,
       count(*) filter (where st = 'absent') as total_absent,
-      count(*) filter (where st in ('present','late','excused','absent')) as total_closed
+      count(*) filter (where st in ('present','late','excused','absent')) as total_closed,
+      coalesce(round(sum(hrs), 1), 0) as total_hours
     from grid
   ),
   comm_agg as (
@@ -481,6 +800,7 @@ begin
       count(*) filter (where g.st = 'late') as late,
       count(*) filter (where g.st = 'excused') as excused,
       count(*) filter (where g.st = 'absent') as absent,
+      coalesce(round(sum(g.hrs), 1), 0) as hours,
       case
         when count(*) filter (where g.st in ('present','late','excused','absent')) = 0 then 0
         else round(
@@ -498,6 +818,8 @@ begin
       e.id,
       e.name,
       e.place,
+      e.target_scope,
+      e.track_checkout,
       e.start_date,
       e.end_date,
       count(distinct ad.day_id) as active_days,
@@ -505,6 +827,7 @@ begin
       count(*) filter (where g.st = 'late') as late,
       count(*) filter (where g.st = 'excused') as excused,
       count(*) filter (where g.st = 'absent') as absent,
+      coalesce(round(sum(g.hrs), 1), 0) as hours,
       case
         when count(*) filter (where g.st in ('present','late','excused','absent')) = 0 then 0
         else round(
@@ -515,7 +838,8 @@ begin
     from events e
     join active_days ad on ad.event_id = e.id
     left join grid g on g.day_id = ad.day_id
-    group by e.id, e.name, e.place, e.start_date, e.end_date
+    where v_role = 'high_board' or e.target_scope in ('ALL', v_comm)
+    group by e.id, e.name, e.place, e.target_scope, e.track_checkout, e.start_date, e.end_date
     order by e.start_date desc
   ),
   member_agg as (
@@ -525,11 +849,14 @@ begin
       m.committee,
       m.faculty,
       m.year,
+      m.whatsapp,
+      m.role,
       m.account_status,
       count(*) filter (where g.st = 'present') as present,
       count(*) filter (where g.st = 'late') as late,
       count(*) filter (where g.st = 'excused') as excused,
       count(*) filter (where g.st = 'absent') as absent,
+      coalesce(round(sum(g.hrs), 1), 0) as hours,
       case
         when count(*) filter (where g.st in ('present','late','excused','absent')) = 0 then 0
         else round(
@@ -539,11 +866,13 @@ begin
       end as rate
     from scoped_members m
     left join grid g on g.national_id = m.national_id
-    group by m.national_id, m.name, m.committee, m.faculty, m.year, m.account_status
-    order by rate desc, present desc, m.name asc
+    group by m.national_id, m.name, m.committee, m.faculty, m.year, m.whatsapp, m.role, m.account_status
+    order by rate desc, present desc, hours desc, m.name asc
   )
   select jsonb_build_object(
     'scope', coalesce(v_comm, 'ALL'),
+    'from', v_from,
+    'to', v_to,
     'summary', (select to_jsonb(s) from summary_agg s),
     'committees', coalesce((select jsonb_agg(to_jsonb(c)) from comm_agg c), '[]'::jsonb),
     'events', coalesce((select jsonb_agg(to_jsonb(ev)) from event_agg ev), '[]'::jsonb),
@@ -552,3 +881,34 @@ begin
 
   return v_result;
 end $$;
+
+-- سحب صلاحية الاستدعاء المباشر من الزوار (anon) ومنحها للمسجلين فقط
+revoke execute on function register_profile(text) from public, anon;
+revoke execute on function submit_registration_request(text, text, text, text, text, text) from public, anon;
+revoke execute on function review_registration_request(uuid, boolean) from public, anon;
+revoke execute on function update_national_id(uuid, text) from public, anon;
+revoke execute on function create_event(text, text, date, date, time, text, boolean) from public, anon;
+revoke execute on function new_qr(uuid, text) from public, anon;
+revoke execute on function scan(text, text) from public, anon;
+revoke execute on function manual_attendance(uuid, uuid, text) from public, anon;
+revoke execute on function submit_excuse_request(uuid, text) from public, anon;
+revoke execute on function review_excuse_request(uuid, uuid, boolean) from public, anon;
+revoke execute on function my_history() from public, anon;
+revoke execute on function day_report(uuid) from public, anon;
+revoke execute on function set_excused(uuid, uuid, text) from public, anon;
+revoke execute on function team_dashboard(date, date) from public, anon;
+
+grant execute on function register_profile(text) to authenticated;
+grant execute on function submit_registration_request(text, text, text, text, text, text) to authenticated;
+grant execute on function review_registration_request(uuid, boolean) to authenticated;
+grant execute on function update_national_id(uuid, text) to authenticated;
+grant execute on function create_event(text, text, date, date, time, text, boolean) to authenticated;
+grant execute on function new_qr(uuid, text) to authenticated;
+grant execute on function scan(text, text) to authenticated;
+grant execute on function manual_attendance(uuid, uuid, text) to authenticated;
+grant execute on function submit_excuse_request(uuid, text) to authenticated;
+grant execute on function review_excuse_request(uuid, uuid, boolean) to authenticated;
+grant execute on function my_history() to authenticated;
+grant execute on function day_report(uuid) to authenticated;
+grant execute on function set_excused(uuid, uuid, text) to authenticated;
+grant execute on function team_dashboard(date, date) to authenticated;

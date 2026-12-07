@@ -1,0 +1,268 @@
+import { useEffect, useState, useCallback } from 'react';
+import * as XLSX from 'xlsx';
+import { sb } from '../lib/supabase';
+import { ACC_ST, TARGET_LABELS, daysAgo, monthStart, today } from './utils';
+import { MemberLine, Ring, Tag } from './ui';
+import { Icon } from './Icons';
+
+export function Dashboard({ say, me, onGoAdmin }) {
+  const [d, setD] = useState(null);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState(today());
+  const [q, setQ] = useState('');
+  const [flt, setFlt] = useState('all');
+  const hb = me.role === 'high_board';
+
+  const load = useCallback((fDate = from, tDate = to) => {
+    sb.rpc('team_dashboard', {
+      p_from: fDate || null,
+      p_to: tDate || null
+    }).then(({ data, error }) => {
+      if (error) say(error.message);
+      else setD(data);
+    });
+  }, [from, to, say]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const setPreset = (fVal, tVal) => {
+    setFrom(fVal);
+    setTo(tVal);
+    load(fVal, tVal);
+  };
+
+  if (!d) return <p className="center">جاري تحميل الداشبورد…</p>;
+
+  const s = d.summary || {};
+  const totalRate = s.total_closed > 0 ? Math.round((100 * (s.total_present + s.total_late)) / s.total_closed) : 0;
+  const allMembers = d.members || [];
+  const hrAlerts = allMembers.filter(m => m.absent >= 3).sort((a, b) => b.absent - a.absent);
+  const topVolunteers = allMembers.filter(m => m.present + m.late > 0).slice(0, 5);
+
+  const members = allMembers.filter(m => {
+    const matchText = !q || m.name.includes(q) || m.national_id.includes(q) || (m.faculty || '').includes(q) || (m.committee || '').includes(q);
+    if (!matchText) return false;
+    if (flt === 'absent_top') return m.absent > 0;
+    if (flt === 'alerts') return m.absent >= 3;
+    if (flt === 'unregistered') return m.account_status === 'unregistered';
+    if (flt === 'pending') return m.account_status === 'pending';
+    return true;
+  });
+
+  if (flt === 'absent_top') members.sort((a, b) => b.absent - a.absent);
+
+  const exportSeason = () => {
+    const rangeLabel = `${from || 'البداية'} إلى ${to || today()}`;
+    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'ساعات التطوع', 'نسبة الالتزام %'];
+    const aoa = [
+      ['تقرير تقييم الالتزام الشامل', hb ? 'كل الفريق' : `لجنة ${me.committee || ''}`],
+      ['الفترة الزمنية', rangeLabel],
+      ['نسبة الحضور العامة', `${totalRate}%`],
+      [],
+      cols,
+      ...allMembers.map(m => [
+        m.name,
+        m.national_id,
+        m.committee,
+        m.faculty || '',
+        m.year || '',
+        m.whatsapp || '',
+        ACC_ST[m.account_status] || m.account_status,
+        m.present,
+        m.late,
+        m.excused,
+        m.absent,
+        m.hours,
+        `${m.rate}%`
+      ])
+    ];
+    const wb = XLSX.utils.book_new();
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'التقييم الشامل');
+    XLSX.writeFile(wb, `التقييم-الشامل-${hb ? 'ALL' : me.committee}-${from || 'all'}-${to || today()}.xlsx`);
+    say('تم تصدير ملف التقييم الشامل ✅');
+  };
+
+  return (
+    <div className="anim-up">
+      <div className="card hero-dash">
+        <div className="row" style={{ padding: 0, borderBottom: 0 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>{hb ? 'داشبورد الفريق بالكامل' : `داشبورد لجنة ${me.committee || '—'}`}</h3>
+            <small>{hb ? 'كل اللجان والفاعليات وساعات التطوع' : `مقيد ببيانات أعضاء لجنة ${me.committee || '—'} فقط`}</small>
+          </div>
+          <Ring pct={totalRate} label="الالتزام" />
+        </div>
+      </div>
+
+      {hb && (s.pending_requests > 0 || s.pending_accounts > 0) && (
+        <div className="card warn row">
+          <div className="gap">
+            <Icon name="bell" />
+            <div>
+              <b>تنبيهات الإدارة</b>
+              <small>{s.pending_requests || 0} طلب إضافة جديد • {s.pending_accounts || 0} حساب بانتظار التفعيل</small>
+            </div>
+          </div>
+          <button className="btn sm" onClick={onGoAdmin}>افتح الإدارة</button>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="row" style={{ paddingTop: 0 }}>
+          <b className="gap"><Icon name="events" size={16} /> تصفية حسب الفترة وتصدير Excel</b>
+          <button className="btn sm green gap" onClick={exportSeason}>
+            <Icon name="excel" size={15} /> تصدير التقييم الشامل
+          </button>
+        </div>
+        <div className="grid-2" style={{ marginTop: 8 }}>
+          <div>
+            <label>من تاريخ</label>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
+          </div>
+          <div>
+            <label>إلى تاريخ</label>
+            <input type="date" value={to} onChange={e => setTo(e.target.value)} />
+          </div>
+        </div>
+        <div className="gap">
+          <button className="btn sm ghost" onClick={() => setPreset(monthStart(), today())}>الشهر الحالي</button>
+          <button className="btn sm ghost" onClick={() => setPreset(daysAgo(30), today())}>آخر 30 يوم</button>
+          <button className="btn sm ghost" onClick={() => setPreset(daysAgo(90), today())}>آخر 3 شهور</button>
+          <button className="btn sm ghost" onClick={() => setPreset('', today())}>كل الموسم</button>
+          <button className="btn sm" onClick={() => load()}>تطبيق</button>
+        </div>
+      </div>
+
+      <div className="stats">
+        <div><b>{s.total_roster || 0}</b>إجمالي الأعضاء</div>
+        <div><b>{s.approved_accounts || 0}</b>حسابات مفعلة</div>
+        <div><b>{s.total_hours || 0}</b>ساعات التطوع</div>
+        <div><b>{s.total_events || 0}</b>فاعليات ({s.total_days || 0} يوم)</div>
+      </div>
+
+      <div className="stats">
+        <div><b>{s.total_present || 0}</b>حضر</div>
+        <div><b>{s.total_late || 0}</b>متأخر</div>
+        <div><b>{s.total_excused || 0}</b>بعذر</div>
+        <div><b>{s.total_absent || 0}</b>غائب</div>
+      </div>
+
+      {hrAlerts.length > 0 && (
+        <div className="card danger-soft">
+          <b className="gap" style={{ color: '#9e1c15' }}>
+            <Icon name="alert" /> تنبيهات الغياب — أعضاء تعدّوا 3 غيابات بدون عذر ({hrAlerts.length})
+          </b>
+          {hrAlerts.map(m => (
+            <div className="row" key={'al_' + m.national_id}>
+              <MemberLine m={m} />
+              <div className="gap">
+                <Tag s="absent" text={`${m.absent} غياب`} />
+                <Tag s="gold" text={`${m.rate}%`} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {topVolunteers.length > 0 && (
+        <div className="card">
+          <b className="gap" style={{ color: 'var(--navy)' }}>
+            <Icon name="trophy" /> الأكثر التزاماً (Top Volunteers)
+          </b>
+          {topVolunteers.map((m, idx) => (
+            <div className="row" key={'top_' + m.national_id}>
+              <div className="gap">
+                <span className="rank-badge">#{idx + 1}</span>
+                <MemberLine m={m} />
+              </div>
+              <div className="gap">
+                {Number(m.hours) > 0 && <Tag s="excused" text={`${m.hours} س`} />}
+                <Tag s="present" text={`${m.present + m.late} حضور`} />
+                <Tag s="gold" text={`${m.rate}%`} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="card">
+        <b>{hb ? 'أداء اللجان' : 'أداء اللجنة'}</b>
+        {(d.committees || []).length === 0 && <p className="muted">لا توجد بيانات لجان بعد.</p>}
+        {(d.committees || []).map(c => (
+          <div key={c.committee} style={{ padding: '10px 0', borderBottom: '1px solid var(--tint)' }}>
+            <div className="row" style={{ padding: 0, borderBottom: 0 }}>
+              <div>
+                <b>{c.committee}</b>
+                <small>{c.members} عضو ({c.approved} مفعل) • {c.hours} ساعة تطوع</small>
+              </div>
+              <div className="gap">
+                <Tag s="present" text={`${c.present} حضر`} />
+                <Tag s="late" text={`${c.late} تأخير`} />
+                <Tag s="absent" text={`${c.absent} غياب`} />
+                <Tag s="gold" text={`${c.rate}%`} />
+              </div>
+            </div>
+            <div className="bar"><span style={{ width: `${c.rate}%` }} /></div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <b>ملخص الفاعليات في الفترة</b>
+        {(d.events || []).length === 0 && <p className="muted">لا توجد فاعليات في هذه الفترة.</p>}
+        {(d.events || []).map(ev => (
+          <div key={ev.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--tint)' }}>
+            <div className="row" style={{ padding: 0, borderBottom: 0 }}>
+              <div>
+                <div className="gap">
+                  <b>{ev.name}</b>
+                  <span className="tag comm">{TARGET_LABELS[ev.target_scope] || ev.target_scope}</span>
+                </div>
+                <small>{ev.place ? ev.place + ' • ' : ''}{ev.start_date} ← {ev.end_date} ({ev.active_days} يوم)</small>
+              </div>
+              <Tag s="gold" text={`التزام ${ev.rate}%`} />
+            </div>
+            <div className="gap" style={{ marginTop: 6 }}>
+              <Tag s="present" text={`${ev.present} حضر`} />
+              <Tag s="late" text={`${ev.late} متأخر`} />
+              <Tag s="excused" text={`${ev.excused} بعذر`} />
+              <Tag s="absent" text={`${ev.absent} غائب`} />
+              {Number(ev.hours) > 0 && <Tag s="comm" text={`${ev.hours} ساعة`} />}
+            </div>
+            <div className="bar"><span style={{ width: `${ev.rate}%` }} /></div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <b>سجل جميع الأعضاء ({members.length})</b>
+        <div className="gap" style={{ marginTop: 8 }}>
+          <input
+            placeholder="ابحث بالاسم، اللجنة، الكلية، أو الرقم القومي…"
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            style={{ flex: 2, minWidth: 160, margin: 0 }}
+          />
+          <select value={flt} onChange={e => setFlt(e.target.value)} style={{ flex: 1, minWidth: 140, margin: 0 }}>
+            <option value="all">كل الأعضاء (الأعلى التزاماً)</option>
+            <option value="absent_top">الأكثر غياباً</option>
+            <option value="alerts">تنبيهات (3+ غيابات)</option>
+            <option value="unregistered">لم يسجلوا بالتطبيق</option>
+            <option value="pending">بانتظار التفعيل</option>
+          </select>
+        </div>
+        {members.length === 0 && <p className="muted">لا توجد نتائج مطابقة.</p>}
+        {members.map(m => (
+          <div className="row" key={m.national_id}>
+            <MemberLine m={m} extra={`${m.present} حضر • ${m.late} تأخير • ${m.excused} بعذر • ${m.absent} غياب${Number(m.hours) > 0 ? ' • ' + m.hours + ' س' : ''}`} />
+            <div className="gap">
+              <Tag s={m.account_status === 'approved' ? 'present' : m.account_status === 'pending' ? 'late' : 'absent'} text={ACC_ST[m.account_status] || m.account_status} />
+              <Tag s="gold" text={`${m.rate}%`} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
