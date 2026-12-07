@@ -1,0 +1,8 @@
+import { Cairo } from 'next/font/google';
+import './globals.css';
+const cairo = Cairo({ subsets: ['arabic', 'latin'] });
+export const metadata = { title: 'فريق المتطوعين | الحضور', description: 'نظام تسجيل حضور فريق المتطوعين' };
+export const viewport = { width: 'device-width', initialScale: 1, themeColor: '#0b4a8f' };
+export default function Layout({ children }) {
+  return (<html lang="ar" dir="rtl"><body className={cairo.className}>{children}</body></html>);
+}
