@@ -4,6 +4,7 @@ import { sb } from '../lib/supabase';
 import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmt, today } from './utils';
 import { MemberLine, Tag } from './ui';
 import { Icon } from './Icons';
+import { EventAttendeesModal } from './EventAttendeesModal';
 
 function CardScanner({ day, kind, say, onScanned, onClose }) {
   const [last, setLast] = useState('');
@@ -59,6 +60,7 @@ export function Report({ say, me, ask }) {
   const [rows, setRows] = useState([]);
   const [c, setC] = useState('');
   const [scanCard, setScanCard] = useState(null);
+  const [viewEv, setViewEv] = useState(null);
   const hb = me.role === 'high_board';
 
   useEffect(() => {
@@ -85,6 +87,7 @@ export function Report({ say, me, ask }) {
   const view = hb && c ? rows.filter(r => r.committee === c) : rows;
   const n = k => view.filter(r => r.status === k).length;
   const pendingExcuses = view.filter(r => r.excuse_request_status === 'pending');
+  const pendingLate = view.filter(r => r.late_request_status === 'pending');
 
   const exp = (kind, com) => {
     let r = com ? rows.filter(x => x.committee === com) : rows;
@@ -92,7 +95,7 @@ export function Report({ say, me, ask }) {
     r = ab
       ? r.filter(x => x.status === 'absent' || x.status === 'excused')
       : r.filter(x => x.status === 'present' || x.status === 'late');
-    const cols = ['الاسم', 'الفرقة', 'الكلية', 'الرقم القومي', 'الواتساب', 'اللجنة', 'الحالة', 'وقت الحضور', 'وقت الانصراف', 'الساعات', ...(ab ? ['العذر'] : [])];
+    const cols = ['الاسم', 'الفرقة', 'الكلية', 'الرقم القومي', 'الواتساب', 'اللجنة', 'الحالة', 'وقت الحضور', 'وقت الانصراف', 'الساعات', ...(ab ? ['العذر'] : ['ملاحظة التأخير'])];
     const aoa = [
       ['الفاعلية', d.events.name],
       ['التاريخ', d.day],
@@ -110,7 +113,7 @@ export function Report({ say, me, ask }) {
         fmt(x.scanned_at),
         fmt(x.checked_out_at),
         x.hours || 0,
-        ...(ab ? [x.reason || ''] : [])
+        ...(ab ? [x.reason || ''] : [x.late_reason || ''])
       ])
     ];
     const wb = XLSX.utils.book_new();
@@ -155,6 +158,13 @@ export function Report({ say, me, ask }) {
     load();
   };
 
+  const reviewLate = async (r, approve) => {
+    const { error } = await sb.rpc('review_late_request', { p_day: day, p_member: r.member_id, p_approve: approve });
+    if (error) return say(error.message);
+    say(approve ? `تمت الموافقة وتسجيل حضور ${r.name} متأخر بعذر ✅` : 'تم رفض طلب الدخول المتأخر');
+    load();
+  };
+
   const del = r => {
     ask({
       type: 'confirm',
@@ -176,14 +186,9 @@ export function Report({ say, me, ask }) {
   return (
     <div className="anim-up">
       {scanCard && (
-        <CardScanner
-          day={day}
-          kind={scanCard}
-          say={say}
-          onScanned={load}
-          onClose={() => setScanCard(null)}
-        />
+        <CardScanner day={day} kind={scanCard} say={say} onScanned={load} onClose={() => setScanCard(null)} />
       )}
+      {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
 
       <div className="card">
         <label>اليوم</label>
@@ -205,18 +210,23 @@ export function Report({ say, me, ask }) {
         ) : (
           <Tag s="gold" text={`تقرير لجنة ${me.committee || '—'} فقط`} />
         )}
-        {d.day === today() && (
-          <div className="gap" style={{ marginTop: 10 }}>
-            <button type="button" className="btn sm" onClick={() => setScanCard('in')}>
-              <Icon name="qr" size={15} /> مسح كارنيه متطوع (حضور)
-            </button>
-            {d.events.track_checkout && (
-              <button type="button" className="btn sm purple" onClick={() => setScanCard('out')}>
-                <Icon name="qr" size={15} /> مسح كارنيه (انصراف)
+        <div className="gap" style={{ marginTop: 10 }}>
+          <button type="button" className="btn sm ghost" onClick={() => setViewEv(d.event_id)}>
+            👥 كشف الفاعلية كامل
+          </button>
+          {d.day === today() && (
+            <>
+              <button type="button" className="btn sm" onClick={() => setScanCard('in')}>
+                <Icon name="qr" size={15} /> مسح كارنيه (حضور)
               </button>
-            )}
-          </div>
-        )}
+              {d.events.track_checkout && (
+                <button type="button" className="btn sm purple" onClick={() => setScanCard('out')}>
+                  <Icon name="qr" size={15} /> مسح كارنيه (انصراف)
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       <div className="stats">
@@ -225,6 +235,21 @@ export function Report({ say, me, ask }) {
         <div><b>{n('excused')}</b>بعذر</div>
         <div><b>{n('absent')}</b>غائب</div>
       </div>
+
+      {pendingLate.length > 0 && (
+        <div className="card warn">
+          <b className="gap"><Icon name="bell" /> طلبات فتح التسجيل بعد مرور ساعة ({pendingLate.length})</b>
+          {pendingLate.map(r => (
+            <div className="row" key={'lr_' + r.national_id}>
+              <MemberLine m={r} extra={`عذر التأخير: ${r.late_request_reason}`} />
+              <div className="gap">
+                <button className="btn sm green" onClick={() => reviewLate(r, true)}>موافقة وتسجيل ✅</button>
+                <button className="btn sm red" onClick={() => reviewLate(r, false)}>رفض</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {pendingExcuses.length > 0 && (
         <div className="card warn">
@@ -270,7 +295,8 @@ export function Report({ say, me, ask }) {
                 (r.scanned_at ? 'دخول: ' + fmt(r.scanned_at) : '') +
                 (r.checked_out_at ? ' • انصراف: ' + fmt(r.checked_out_at) : '') +
                 (Number(r.hours) > 0 ? ` • (${r.hours} س)` : '') +
-                (r.reason ? ' • عذر: ' + r.reason : '')
+                (r.reason ? ' • عذر: ' + r.reason : '') +
+                (r.late_reason ? ' • عذر تأخير: ' + r.late_reason : '')
               }
             />
             <div className="gap">

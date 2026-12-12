@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
-import { EVENT_TARGETS, TARGET_LABELS, eventInviteText, exportEventReportExcel, today } from './utils';
+import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmtClock, today } from './utils';
 import { Icon } from './Icons';
+import { EventAttendeesModal } from './EventAttendeesModal';
 
 function QR({ day, kind, title, onClose, say }) {
   const [t, setT] = useState('');
@@ -41,17 +42,21 @@ export function Events({ say, me, ask }) {
     place: '',
     start: today(),
     end: today(),
-    late: '',
+    startTime: '',
+    endTime: '',
+    grace: 15,
     target: hb ? 'ALL' : (me.committee || 'ALL'),
-    checkout: false
+    checkout: false,
+    cert: false
   });
   const [ev, setEv] = useState([]);
   const [qr, setQr] = useState(null);
+  const [viewEv, setViewEv] = useState(null);
 
   const set = k => e => setF({ ...f, [k]: e.target.value });
 
   const load = useCallback(() => {
-    sb.from('events').select('*,event_days(id,day)').order('start_date', { ascending: false })
+    sb.from('events').select('*,event_days(id,day,certificate_enabled)').order('start_date', { ascending: false })
       .then(({ data }) => setEv(data || []));
   }, []);
 
@@ -65,13 +70,24 @@ export function Events({ say, me, ask }) {
       p_place: f.place.trim(),
       p_start: f.start,
       p_end: f.end,
-      p_late: f.late || null,
+      p_start_time: f.startTime || null,
+      p_end_time: f.endTime || null,
+      p_grace: Number(f.grace),
       p_target: hb ? f.target : (me.committee || 'ALL'),
-      p_checkout: f.checkout
+      p_checkout: f.checkout,
+      p_cert: hb ? f.cert : false
     });
     if (error) return say(error.message);
     say('تم إنشاء الفاعلية ✅');
     setF(prev => ({ ...prev, name: '', place: '' }));
+    load();
+  };
+
+  const toggleDayCert = async d => {
+    const next = !d.certificate_enabled;
+    const { error } = await sb.rpc('toggle_day_certificate', { p_day: d.id, p_enabled: next });
+    if (error) return say(error.message);
+    say(next ? `تم تفعيل الشهادة ليوم ${d.day} 🎓` : `تم إيقاف الشهادة ليوم ${d.day}`);
     load();
   };
 
@@ -110,6 +126,7 @@ export function Events({ say, me, ask }) {
   return (
     <div className="anim-up">
       {qr && <QR {...qr} say={say} onClose={() => setQr(null)} />}
+      {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
 
       <form className="card" onSubmit={create}>
         <h3 style={{ marginTop: 0 }} className="gap"><Icon name="events" /> إنشاء فاعلية جديدة</h3>
@@ -129,8 +146,20 @@ export function Events({ say, me, ask }) {
         </div>
         <div className="grid-2">
           <div>
-            <label>وقت التأخير (اختياري)</label>
-            <input type="time" value={f.late} onChange={set('late')} />
+            <label>وقت بداية الفاعلية</label>
+            <input type="time" value={f.startTime} onChange={set('startTime')} />
+          </div>
+          <div>
+            <label>وقت نهاية الفاعلية</label>
+            <input type="time" value={f.endTime} onChange={set('endTime')} />
+          </div>
+        </div>
+        <div className="grid-2">
+          <div>
+            <label>فترة السماح قبل احتساب التأخير</label>
+            <select value={f.grace} onChange={set('grace')}>
+              {GRACE_OPTIONS.map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
+            </select>
           </div>
           <div>
             <label>الفاعلية مخصصة لـ</label>
@@ -143,10 +172,21 @@ export function Events({ say, me, ask }) {
             )}
           </div>
         </div>
+        {f.startTime && (
+          <small className="muted" style={{ display: 'block', marginBottom: 8 }}>
+            ⏱️ بعد انتهاء السماح ({f.grace} د) يُحسب تأخير، وبعد مرور ساعة كاملة على البداية يُغلق التسجيل إلا بموافقة البورد.
+          </small>
+        )}
         <label className="check-row">
           <input type="checkbox" checked={f.checkout} onChange={e => setF({ ...f, checkout: e.target.checked })} />
           <span>تفعيل QR للانصراف لحساب ساعات التطوع الفعلية</span>
         </label>
+        {hb && (
+          <label className="check-row">
+            <input type="checkbox" checked={f.cert} onChange={e => setF({ ...f, cert: e.target.checked })} />
+            <span>🎓 تفعيل إصدار شهادة شكر وتقدير للحاضرين</span>
+          </label>
+        )}
         <button type="submit" className="btn big">إنشاء الفاعلية</button>
       </form>
 
@@ -157,7 +197,7 @@ export function Events({ say, me, ask }) {
               <b>{e.name}</b>
               <small>
                 {e.place || 'بدون مكان'} • {e.start_date} ← {e.end_date}
-                {e.late_time ? ' • تأخير بعد ' + e.late_time.slice(0, 5) : ''}
+                {e.start_time ? ` • ${fmtClock(e.start_time)}${e.end_time ? ' ← ' + fmtClock(e.end_time) : ''} (سماح ${e.grace_minutes ?? 0} د)` : (e.late_time ? ' • تأخير بعد ' + fmtClock(e.late_time) : '')}
               </small>
             </div>
             <div className="gap">
@@ -165,18 +205,23 @@ export function Events({ say, me, ask }) {
               {e.track_checkout && <span className="tag excused">بساعات تطوع</span>}
             </div>
           </div>
+
           <div className="gap" style={{ marginTop: 8 }}>
-            <button type="button" className="btn sm ghost" onClick={() => copyInvite(e)}>
-              <Icon name="wa" size={14} /> نسخ دعوة واتساب
+            <button type="button" className="btn sm" onClick={() => setViewEv(e.id)}>
+              👥 كشف الحضور
             </button>
             <button type="button" className="btn sm green" onClick={() => downloadEventSheet(e)}>
-              <Icon name="excel" size={14} /> كشف الفاعلية Excel
+              <Icon name="excel" size={14} /> Excel
+            </button>
+            <button type="button" className="btn sm ghost" onClick={() => copyInvite(e)}>
+              <Icon name="wa" size={14} /> دعوة واتساب
             </button>
             {hb && <button type="button" className="btn sm red" onClick={() => del(e)}>حذف</button>}
           </div>
+
           <div className="gap" style={{ marginTop: 8 }}>
             {[...e.event_days].sort((a, b) => a.day.localeCompare(b.day)).map(d => (
-              <div key={d.id} className="gap">
+              <div key={d.id} className="gap" style={{ width: '100%', paddingTop: 6, borderTop: '1px dashed var(--tint)' }}>
                 <button
                   className={'btn sm' + (d.day === today() ? '' : ' ghost')}
                   onClick={() => setQr({ day: d.id, kind: 'in', title: `${e.name} — ${d.day}` })}
@@ -189,6 +234,15 @@ export function Events({ say, me, ask }) {
                     onClick={() => setQr({ day: d.id, kind: 'out', title: `${e.name} — ${d.day}` })}
                   >
                     QR انصراف
+                  </button>
+                )}
+                {hb && (
+                  <button
+                    type="button"
+                    className={'btn sm ' + (d.certificate_enabled ? 'gold-btn' : 'ghost')}
+                    onClick={() => toggleDayCert(d)}
+                  >
+                    {d.certificate_enabled ? '🎓 الشهادة: مفعّلة' : '🎓 بدون شهادة'}
                   </button>
                 )}
               </div>

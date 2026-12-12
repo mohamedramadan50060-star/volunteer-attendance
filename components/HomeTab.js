@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { TARGET_LABELS, fmtTime, getDeviceId, getTier } from './utils';
+import { TARGET_LABELS, addMinutesToTime, fmtClock, fmtTime, getDeviceId, getTier, today } from './utils';
 import { Tag } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 
-export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
+export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData }) {
   const [h, setH] = useState([]);
   const [up, setUp] = useState([]);
   const [scan, setScan] = useState(false);
@@ -17,22 +17,23 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
       sb.rpc('my_upcoming')
     ]);
     const list = hist || [];
+    const upList = upcoming || [];
     setH(list);
-    setUp(upcoming || []);
-    if (onStats) {
-      const attended = list.filter(x => x.status === 'present' || x.status === 'late').length;
-      const hours = list.reduce((a, x) => a + Number(x.hours || 0), 0).toFixed(1);
-      const points = list.reduce((a, x) => a + Number(x.points || 0), 0);
-      onStats({ attended, hours, points });
-    }
-  }, [onStats]);
+    setUp(upList);
+    if (onData) onData(list, upList);
+  }, [onData]);
 
   useEffect(() => { load(); }, [load]);
 
   const att = h.filter(x => x.status === 'present' || x.status === 'late').length;
+  const totalAbsent = h.filter(x => x.status === 'absent').length;
   const totalHrs = h.reduce((acc, x) => acc + Number(x.hours || 0), 0).toFixed(1);
   const totalPts = h.reduce((acc, x) => acc + Number(x.points || 0), 0);
   const tier = getTier(totalPts);
+
+  const td = today();
+  const openToday = h.filter(x => x.day === td && x.status === 'open');
+  const firstName = (me.name || '').trim().split(/\s+/)[0];
 
   const requestExcuse = item => {
     ask({
@@ -50,6 +51,22 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
     });
   };
 
+  const requestLateEntry = dayId => {
+    ask({
+      type: 'prompt',
+      title: 'مرّت ساعة على بداية الفاعلية ⏰',
+      body: 'التسجيل مقفول بعد مرور ساعة — اكتب سبب التأخير لإرسال طلب موافقة لأي حد من الـ Board:',
+      placeholder: 'اكتب سبب التأخير…',
+      confirmText: 'إرسال طلب فتح التسجيل',
+      onConfirm: async reason => {
+        const { error } = await sb.rpc('submit_late_request', { p_day: dayId, p_reason: reason });
+        if (error) return say(error.message);
+        say('تم إرسال طلب الموافقة للـ Board ✅');
+        load();
+      }
+    });
+  };
+
   return (
     <div className="anim-up">
       {cert && <CertificateModal cert={cert} me={me} say={say} onClose={() => setCert(null)} />}
@@ -60,12 +77,36 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
             <Icon name="bell" />
             <div>
               <b>يوجد {alerts} طلب معلق</b>
-              <small>طلبات انضمام أو أعذار أو حسابات بانتظار المراجعة</small>
+              <small>طلبات انضمام أو أعذار أو تسجيل متأخر تنتظر المراجعة</small>
             </div>
           </div>
           <button className="btn sm" onClick={onGoAdmin}>مراجعة</button>
         </div>
       )}
+
+      {totalAbsent >= 3 && (
+        <div className="card danger-soft">
+          <b className="gap" style={{ color: '#9e1c15' }}>
+            <Icon name="alert" /> تنبيه هام يا {firstName}
+          </b>
+          <small style={{ color: '#7a1914', display: 'block', marginTop: 4 }}>
+            لديك {totalAbsent} غيابات بدون عذر! برجاء الاهتمام حتى لا تحصل على Warning Message من الـ Board وحتى لا تتعرض للفلترة من التيم.
+          </small>
+        </div>
+      )}
+
+      {openToday.map(x => {
+        const dl = x.start_time ? addMinutesToTime(x.start_time, x.grace_minutes || 0) : (x.late_time ? fmtClock(x.late_time) : '');
+        return (
+          <div className="card warn" key={'rem_' + x.day_id}>
+            <b>🔔 يا {firstName}، فاعلية «{x.event_name}» اليوم!</b>
+            <small style={{ display: 'block', marginTop: 4 }}>
+              {x.place ? `المكان: ${x.place} • ` : ''}
+              روح اعمل اسكان للـ QR{dl ? ` قبل الساعة ${dl}` : ''} علشان متتأخرش!
+            </small>
+          </div>
+        );
+      })}
 
       <div className="gap" style={{ marginBottom: 10 }}>
         <button className="btn big hero-scan" style={{ flex: 2, minWidth: 190 }} onClick={() => setScan(true)}>
@@ -76,7 +117,13 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
         </button>
       </div>
 
-      {scan && <Scanner say={say} onClose={() => { setScan(false); load(); }} />}
+      {scan && (
+        <Scanner
+          say={say}
+          onLockedLate={dayId => { setScan(false); requestLateEntry(dayId); }}
+          onClose={() => { setScan(false); load(); }}
+        />
+      )}
 
       <div className="stats">
         <div><b>{totalPts}</b>نقاط ({tier.icon} {tier.label})</div>
@@ -101,7 +148,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
                 <small>
                   📅 {x.day}
                   {x.place ? ' • 📍 ' + x.place : ''}
-                  {x.late_time ? ' • ⏰ تأخير بعد ' + String(x.late_time).slice(0, 5) : ''}
+                  {x.start_time ? ` • 🕒 ${fmtClock(x.start_time)}${x.end_time ? ' - ' + fmtClock(x.end_time) : ''} (سماح ${x.grace_minutes || 0} د)` : ''}
                 </small>
               </div>
               <Tag s="comm" text="قادم" />
@@ -133,14 +180,16 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
                 {Number(x.hours) > 0 ? ` • (${x.hours} س)` : ''}
               </small>
               {x.excuse_reason && <small>العذر: {x.excuse_reason}</small>}
+              {x.late_reason && <small>سبب التأخير المعتمد: {x.late_reason}</small>}
             </div>
             <div className="gap">
               <Tag s={x.status} />
-              {(x.status === 'present' || x.status === 'late') && (
+              {x.certificate_enabled && (x.status === 'present' || x.status === 'late') && (
                 <button className="btn sm gold-btn" onClick={() => setCert(x)}>
                   <Icon name="cert" size={14} /> شهادة
                 </button>
               )}
+              {x.late_request_status === 'pending' && <Tag s="late" text="طلب دخول متأخر معلق" />}
               {x.excuse_status === 'pending' && <Tag s="late" text="عذر قيد المراجعة" />}
               {x.excuse_status === 'rejected' && <Tag s="absent" text="العذر مرفوض" />}
               {(x.status === 'open' || x.status === 'absent') && x.excuse_status !== 'pending' && (
@@ -154,7 +203,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onStats }) {
   );
 }
 
-function Scanner({ say, onClose }) {
+function Scanner({ say, onClose, onLockedLate }) {
   useEffect(() => {
     let sc, done = false;
     (async () => {
@@ -166,8 +215,13 @@ function Scanner({ say, onClose }) {
           done = true;
           try { await sc.stop(); } catch {}
           const { data, error } = await sb.rpc('scan', { p_token: t, p_device_id: getDeviceId() });
-          if (error) say(error.message);
-          else if (data === 'checked_out') say('تم تسجيل انصرافك وحساب ساعاتك ✅');
+          if (error) {
+            if (error.message && error.message.startsWith('LATE_LOCKED:')) {
+              onLockedLate(error.message.split('LATE_LOCKED:')[1].trim());
+              return;
+            }
+            say(error.message);
+          } else if (data === 'checked_out') say('تم تسجيل انصرافك وحساب ساعاتك ✅');
           else if (data === 'late') say('تم تسجيل الحضور (متأخر) ⏱️');
           else say('تم تسجيل حضورك بنجاح ✅');
           onClose();
@@ -178,7 +232,7 @@ function Scanner({ say, onClose }) {
       }
     })();
     return () => { done = true; try { sc && sc.isScanning && sc.stop(); } catch {} };
-  }, [say, onClose]);
+  }, [say, onClose, onLockedLate]);
 
   return (
     <div className="modal">

@@ -1,7 +1,7 @@
 'use client';
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { sb } from '../lib/supabase';
-import { dig } from '../components/utils';
+import { buildMemberNotifications, dig } from '../components/utils';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/Icons';
 import { Auth, LinkNid } from '../components/AuthScreens';
@@ -13,6 +13,7 @@ import { Admin } from '../components/AdminTab';
 import { Me } from '../components/MeTab';
 import { IdCardModal } from '../components/IdCardModal';
 import { SideDrawer } from '../components/SideDrawer';
+import { NotificationsModal } from '../components/NotificationsModal';
 
 export default function App() {
   const [s, setS] = useState(undefined);
@@ -20,12 +21,16 @@ export default function App() {
   const [req, setReq] = useState(null);
   const [pendingNid, setPendingNid] = useState('');
   const [alerts, setAlerts] = useState(0);
-  const [myStats, setMyStats] = useState(null);
+  const [histData, setHistData] = useState([]);
+  const [upData, setUpData] = useState([]);
+  const [tick, setTick] = useState(0);
   const [tab, setTab] = useState('home');
   const [msg, setMsg] = useState('');
   const [modal, setModal] = useState(null);
   const [showCard, setShowCard] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [readIds, setReadIds] = useState([]);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [notifState, setNotifState] = useState('default');
@@ -43,6 +48,10 @@ export default function App() {
     const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     setIsInstalled(standalone);
     if ('Notification' in window) setNotifState(Notification.permission);
+    try {
+      const saved = JSON.parse(localStorage.getItem('va_read_notifs') || '[]');
+      if (Array.isArray(saved)) setReadIds(saved);
+    } catch {}
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then(reg => {
@@ -50,20 +59,16 @@ export default function App() {
       }).catch(() => {});
     }
 
-    const onPrompt = e => {
-      e.preventDefault();
-      setInstallPrompt(e);
-    };
-    const onInstalled = () => {
-      setIsInstalled(true);
-      setInstallPrompt(null);
-      say('تم تثبيت التطبيق بنجاح ✅');
-    };
+    const onPrompt = e => { e.preventDefault(); setInstallPrompt(e); };
+    const onInstalled = () => { setIsInstalled(true); setInstallPrompt(null); say('تم تثبيت التطبيق بنجاح ✅'); };
     window.addEventListener('beforeinstallprompt', onPrompt);
     window.addEventListener('appinstalled', onInstalled);
+
+    const timer = setInterval(() => setTick(t => t + 1), 60000);
     return () => {
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
+      clearInterval(timer);
     };
   }, [say]);
 
@@ -106,7 +111,7 @@ export default function App() {
     if (perm === 'granted') {
       say('تم تفعيل الإشعارات بنجاح 🔔');
       const title = 'فريق المتطوعين';
-      const opts = { body: 'تم تفعيل الإشعارات على جهازك بنجاح 🔔', icon: '/icon-192.png', dir: 'rtl', lang: 'ar' };
+      const opts = { body: 'تم تفعيل الإشعارات والتذكير التلقائي للفاعليات 🔔', icon: '/icon-192.png', dir: 'rtl', lang: 'ar' };
       try {
         const reg = swRegRef.current || await navigator.serviceWorker?.ready;
         if (reg && reg.showNotification) await reg.showNotification(title, opts);
@@ -119,21 +124,27 @@ export default function App() {
 
   const loadAlerts = useCallback(async role => {
     if (role !== 'high_board') return setAlerts(0);
-    const [{ count: rCount }, { count: pCount }, { count: eCount }] = await Promise.all([
+    const [{ count: rCount }, { count: pCount }, { count: eCount }, { count: lCount }] = await Promise.all([
       sb.from('registration_requests').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
       sb.from('profiles').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-      sb.from('excuse_requests').select('*', { count: 'exact', head: true }).eq('status', 'pending')
+      sb.from('excuse_requests').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
+      sb.from('late_requests').select('*', { count: 'exact', head: true }).eq('status', 'pending')
     ]);
-    setAlerts((rCount || 0) + (pCount || 0) + (eCount || 0));
+    setAlerts((rCount || 0) + (pCount || 0) + (eCount || 0) + (lCount || 0));
   }, []);
 
   const load = useCallback(async ss => {
-    if (!ss) { setMe(null); setReq(null); setAlerts(0); setMyStats(null); return; }
+    if (!ss) { setMe(null); setReq(null); setAlerts(0); setHistData([]); setUpData([]); return; }
     const { data } = await sb.from('profiles').select('*').eq('id', ss.user.id).maybeSingle();
     if (data) {
       setMe(data);
       setReq(null);
       loadAlerts(data.role);
+      if (data.status === 'approved') {
+        const [{ data: h }, { data: u }] = await Promise.all([sb.rpc('my_history'), sb.rpc('my_upcoming')]);
+        setHistData(h || []);
+        setUpData(u || []);
+      }
     } else {
       const { data: rr } = await sb.from('registration_requests').select('*').eq('id', ss.user.id).maybeSingle();
       setReq(rr || null);
@@ -146,6 +157,56 @@ export default function App() {
     const { data: l } = sb.auth.onAuthStateChange((_, x) => { setS(x); load(x); });
     return () => l.subscription.unsubscribe();
   }, [load]);
+
+  const approved = !!(me && me.status === 'approved');
+  const notifications = useMemo(
+    () => (approved ? buildMemberNotifications(me, histData, upData) : []),
+    [approved, me, histData, upData, tick]
+  );
+  const unreadCount = useMemo(
+    () => notifications.filter(n => !readIds.includes(n.id)).length,
+    [notifications, readIds]
+  );
+
+  useEffect(() => {
+    if (!approved || typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
+    let pushed = [];
+    try { pushed = JSON.parse(localStorage.getItem('va_notified_keys') || '[]'); } catch {}
+    const fresh = notifications.filter(n => !pushed.includes(n.id) && n.kind !== 'info' || (!pushed.includes(n.id) && n.id.startsWith('rem_')));
+    if (fresh.length === 0) return;
+
+    (async () => {
+      const next = [...pushed];
+      for (const n of fresh.slice(0, 3)) {
+        next.push(n.id);
+        try {
+          const reg = swRegRef.current || await navigator.serviceWorker?.ready;
+          const opts = { body: n.body, icon: '/icon-192.png', dir: 'rtl', lang: 'ar', tag: n.id };
+          if (reg && reg.showNotification) await reg.showNotification(n.title, opts);
+          else new Notification(n.title, opts);
+        } catch {}
+      }
+      try { localStorage.setItem('va_notified_keys', JSON.stringify(next.slice(-100))); } catch {}
+    })();
+  }, [approved, notifications]);
+
+  const markAllRead = () => {
+    const ids = Array.from(new Set([...readIds, ...notifications.map(n => n.id)]));
+    setReadIds(ids);
+    try { localStorage.setItem('va_read_notifs', JSON.stringify(ids.slice(-200))); } catch {}
+  };
+
+  const myStats = useMemo(() => {
+    const attended = histData.filter(x => x.status === 'present' || x.status === 'late').length;
+    const hours = histData.reduce((a, x) => a + Number(x.hours || 0), 0).toFixed(1);
+    const points = histData.reduce((a, x) => a + Number(x.points || 0), 0);
+    return { attended, hours, points };
+  }, [histData]);
+
+  const onHomeData = useCallback((h, u) => {
+    setHistData(h);
+    setUpData(u);
+  }, []);
 
   const out = (
     <button className="btn ghost" onClick={() => sb.auth.signOut()}>
@@ -171,7 +232,6 @@ export default function App() {
     });
   };
 
-  const approved = me && me.status === 'approved';
   const staff = approved && me.role !== 'member';
   const hb = approved && me.role === 'high_board';
   const allTabs = approved ? [
@@ -236,7 +296,7 @@ export default function App() {
             onGoAdmin={() => setTab('admin')}
             ask={ask}
             onOpenCard={() => setShowCard(true)}
-            onStats={setMyStats}
+            onData={onHomeData}
           />
         )}
         {tab === 'dash' && staff && <Dashboard say={say} me={me} onGoAdmin={() => setTab('admin')} />}
@@ -270,19 +330,37 @@ export default function App() {
         </div>
       </div>
       {approved && (
-        <button
-          type="button"
-          className={'tag comm ' + (me.role === 'high_board' ? 'hb' : '')}
-          style={{ border: 0, cursor: 'pointer' }}
-          onClick={() => setShowCard(true)}
-        >
-          🪪 {me.committee || (me.role === 'high_board' ? 'High Board' : me.role)}
-        </button>
+        <div className="gap" style={{ flexWrap: 'nowrap' }}>
+          <button
+            type="button"
+            className="icon-btn bell-btn"
+            onClick={() => setNotifOpen(true)}
+            aria-label="الإشعارات"
+          >
+            <Icon name="bell" size={18} />
+            {unreadCount > 0 && <span className="bell-dot">{unreadCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={'tag comm ' + (me.role === 'high_board' ? 'hb' : '')}
+            style={{ border: 0, cursor: 'pointer' }}
+            onClick={() => setShowCard(true)}
+          >
+            🪪 {me.committee || (me.role === 'high_board' ? 'High Board' : me.role)}
+          </button>
+        </div>
       )}
     </header>
     {msg && <div className="toast">{msg}</div>}
     <Dialog modal={modal} onClose={() => setModal(null)} />
     {showCard && approved && <IdCardModal me={me} stats={myStats} onClose={() => setShowCard(false)} />}
+    <NotificationsModal
+      open={notifOpen}
+      onClose={() => setNotifOpen(false)}
+      items={notifications}
+      readIds={readIds}
+      onMarkAllRead={markAllRead}
+    />
     <SideDrawer
       open={drawer}
       onClose={() => setDrawer(false)}

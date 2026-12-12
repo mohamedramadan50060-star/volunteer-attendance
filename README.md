@@ -3,7 +3,7 @@ Next.js + Supabase + Vercel
 
 1. **Supabase:**
    - لمشروع جديد: SQL Editor ← شغّل `supabase/schema.sql` كله.
-   - لترقية قاعدة بيانات موجودة بدون مسح بيانات: SQL Editor ← شغّل `supabase/migration_v2.sql`.
+   - لترقية قاعدة بيانات موجودة بدون مسح بيانات: SQL Editor ← شغّل `supabase/migration_v4.sql` (أو الملفات بالترتيب).
    - Authentication ← Providers ← Email ← اطفئ **Confirm email**.
    - Project Settings ← API ← انسخ `URL` و `anon / publishable key`.
 2. **محليًا:** انسخ `.env.example` إلى `.env.local` وحط القيم، وبعدين `npm install` و `npm run dev`.

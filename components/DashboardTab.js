@@ -7,6 +7,7 @@ import {
 } from './utils';
 import { MemberLine, Ring, Tag } from './ui';
 import { Icon } from './Icons';
+import { EventAttendeesModal } from './EventAttendeesModal';
 
 export function Dashboard({ say, me, onGoAdmin }) {
   const [d, setD] = useState(null);
@@ -14,6 +15,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
   const [to, setTo] = useState(today());
   const [q, setQ] = useState('');
   const [flt, setFlt] = useState('all');
+  const [viewEv, setViewEv] = useState(null);
   const hb = me.role === 'high_board';
 
   const load = useCallback((fDate = from, tDate = to) => {
@@ -66,21 +68,9 @@ export function Dashboard({ say, me, onGoAdmin }) {
       ...allMembers.map(m => {
         const t = getTier(m.points);
         return [
-          m.name,
-          m.national_id,
-          m.committee,
-          m.faculty || '',
-          m.year || '',
-          m.whatsapp || '',
-          ACC_ST[m.account_status] || m.account_status,
-          m.present,
-          m.late,
-          m.excused,
-          m.absent,
-          m.hours,
-          m.points || 0,
-          t.label,
-          `${m.rate}%`
+          m.name, m.national_id, m.committee, m.faculty || '', m.year || '', m.whatsapp || '',
+          ACC_ST[m.account_status] || m.account_status, m.present, m.late, m.excused, m.absent,
+          m.hours, m.points || 0, t.label, `${m.rate}%`
         ];
       })
     ];
@@ -109,6 +99,8 @@ export function Dashboard({ say, me, onGoAdmin }) {
 
   return (
     <div className="anim-up">
+      {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
+
       <div className="card hero-dash">
         <div className="row" style={{ padding: 0, borderBottom: 0 }}>
           <div>
@@ -119,14 +111,14 @@ export function Dashboard({ say, me, onGoAdmin }) {
         </div>
       </div>
 
-      {hb && (s.pending_requests > 0 || s.pending_accounts > 0 || s.pending_excuses > 0) && (
+      {hb && (s.pending_requests > 0 || s.pending_accounts > 0 || s.pending_excuses > 0 || s.pending_late > 0) && (
         <div className="card warn row">
           <div className="gap">
             <Icon name="bell" />
             <div>
               <b>تنبيهات الإدارة</b>
               <small>
-                {s.pending_requests || 0} طلب انضمام • {s.pending_accounts || 0} حساب معلق • {s.pending_excuses || 0} طلب عذر
+                {s.pending_requests || 0} انضمام • {s.pending_accounts || 0} حساب • {s.pending_excuses || 0} عذر • {s.pending_late || 0} دخول متأخر
               </small>
             </div>
           </div>
@@ -258,9 +250,12 @@ export function Dashboard({ say, me, onGoAdmin }) {
                 </div>
                 <small>{ev.place ? ev.place + ' • ' : ''}{ev.start_date} ← {ev.end_date} ({ev.active_days} يوم)</small>
               </div>
-              <button className="btn sm green" onClick={() => downloadEventSheet(ev.id)}>
-                <Icon name="excel" size={14} /> كشف Excel
-              </button>
+              <div className="gap">
+                <button className="btn sm" onClick={() => setViewEv(ev.id)}>👥 كشف الحضور</button>
+                <button className="btn sm green" onClick={() => downloadEventSheet(ev.id)}>
+                  <Icon name="excel" size={14} /> Excel
+                </button>
+              </div>
             </div>
             <div className="gap" style={{ marginTop: 6 }}>
               <Tag s="present" text={`${ev.present} حضر`} />
