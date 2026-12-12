@@ -1,7 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { sb } from '../lib/supabase';
-import { ACC_ST, TARGET_LABELS, daysAgo, monthStart, today } from './utils';
+import {
+  ACC_ST, TARGET_LABELS, daysAgo, exportEventReportExcel,
+  getTier, monthStart, today, waLink, waWarningText
+} from './utils';
 import { MemberLine, Ring, Tag } from './ui';
 import { Icon } from './Icons';
 
@@ -37,7 +40,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
   const totalRate = s.total_closed > 0 ? Math.round((100 * (s.total_present + s.total_late)) / s.total_closed) : 0;
   const allMembers = d.members || [];
   const hrAlerts = allMembers.filter(m => m.absent >= 3).sort((a, b) => b.absent - a.absent);
-  const topVolunteers = allMembers.filter(m => m.present + m.late > 0).slice(0, 5);
+  const topVolunteers = allMembers.filter(m => (m.present + m.late) > 0).slice(0, 5);
 
   const members = allMembers.filter(m => {
     const matchText = !q || m.name.includes(q) || m.national_id.includes(q) || (m.faculty || '').includes(q) || (m.committee || '').includes(q);
@@ -53,28 +56,33 @@ export function Dashboard({ say, me, onGoAdmin }) {
 
   const exportSeason = () => {
     const rangeLabel = `${from || 'البداية'} إلى ${to || today()}`;
-    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'ساعات التطوع', 'نسبة الالتزام %'];
+    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'ساعات التطوع', 'النقاط', 'الوسام', 'نسبة الالتزام %'];
     const aoa = [
       ['تقرير تقييم الالتزام الشامل', hb ? 'كل الفريق' : `لجنة ${me.committee || ''}`],
       ['الفترة الزمنية', rangeLabel],
       ['نسبة الحضور العامة', `${totalRate}%`],
       [],
       cols,
-      ...allMembers.map(m => [
-        m.name,
-        m.national_id,
-        m.committee,
-        m.faculty || '',
-        m.year || '',
-        m.whatsapp || '',
-        ACC_ST[m.account_status] || m.account_status,
-        m.present,
-        m.late,
-        m.excused,
-        m.absent,
-        m.hours,
-        `${m.rate}%`
-      ])
+      ...allMembers.map(m => {
+        const t = getTier(m.points);
+        return [
+          m.name,
+          m.national_id,
+          m.committee,
+          m.faculty || '',
+          m.year || '',
+          m.whatsapp || '',
+          ACC_ST[m.account_status] || m.account_status,
+          m.present,
+          m.late,
+          m.excused,
+          m.absent,
+          m.hours,
+          m.points || 0,
+          t.label,
+          `${m.rate}%`
+        ];
+      })
     ];
     const wb = XLSX.utils.book_new();
     wb.Workbook = { Views: [{ RTL: true }] };
@@ -83,28 +91,46 @@ export function Dashboard({ say, me, onGoAdmin }) {
     say('تم تصدير ملف التقييم الشامل ✅');
   };
 
+  const downloadEventSheet = async evId => {
+    const { data, error } = await sb.rpc('event_report', { p_event: evId });
+    if (error) return say(error.message);
+    exportEventReportExcel(data, say);
+  };
+
+  const copyWarning = async m => {
+    const txt = waWarningText(m);
+    try {
+      await navigator.clipboard.writeText(txt);
+      say(`تم نسخ رسالة إنذار ${m.name} ✅`);
+    } catch {
+      say(txt);
+    }
+  };
+
   return (
     <div className="anim-up">
       <div className="card hero-dash">
         <div className="row" style={{ padding: 0, borderBottom: 0 }}>
           <div>
             <h3 style={{ margin: 0 }}>{hb ? 'داشبورد الفريق بالكامل' : `داشبورد لجنة ${me.committee || '—'}`}</h3>
-            <small>{hb ? 'كل اللجان والفاعليات وساعات التطوع' : `مقيد ببيانات أعضاء لجنة ${me.committee || '—'} فقط`}</small>
+            <small>{hb ? 'كل اللجان والفاعليات والنقاط والساعات' : `مقيد ببيانات أعضاء لجنة ${me.committee || '—'} فقط`}</small>
           </div>
           <Ring pct={totalRate} label="الالتزام" />
         </div>
       </div>
 
-      {hb && (s.pending_requests > 0 || s.pending_accounts > 0) && (
+      {hb && (s.pending_requests > 0 || s.pending_accounts > 0 || s.pending_excuses > 0) && (
         <div className="card warn row">
           <div className="gap">
             <Icon name="bell" />
             <div>
               <b>تنبيهات الإدارة</b>
-              <small>{s.pending_requests || 0} طلب إضافة جديد • {s.pending_accounts || 0} حساب بانتظار التفعيل</small>
+              <small>
+                {s.pending_requests || 0} طلب انضمام • {s.pending_accounts || 0} حساب معلق • {s.pending_excuses || 0} طلب عذر
+              </small>
             </div>
           </div>
-          <button className="btn sm" onClick={onGoAdmin}>افتح الإدارة</button>
+          <button className="btn sm" onClick={onGoAdmin}>الإدارة</button>
         </div>
       )}
 
@@ -112,7 +138,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
         <div className="row" style={{ paddingTop: 0 }}>
           <b className="gap"><Icon name="events" size={16} /> تصفية حسب الفترة وتصدير Excel</b>
           <button className="btn sm green gap" onClick={exportSeason}>
-            <Icon name="excel" size={15} /> تصدير التقييم الشامل
+            <Icon name="excel" size={15} /> التقييم الشامل
           </button>
         </div>
         <div className="grid-2" style={{ marginTop: 8 }}>
@@ -151,38 +177,49 @@ export function Dashboard({ say, me, onGoAdmin }) {
       {hrAlerts.length > 0 && (
         <div className="card danger-soft">
           <b className="gap" style={{ color: '#9e1c15' }}>
-            <Icon name="alert" /> تنبيهات الغياب — أعضاء تعدّوا 3 غيابات بدون عذر ({hrAlerts.length})
+            <Icon name="alert" /> تنبيهات الغياب — أعضاء تعدّوا 3 غيابات ({hrAlerts.length})
           </b>
-          {hrAlerts.map(m => (
-            <div className="row" key={'al_' + m.national_id}>
-              <MemberLine m={m} />
-              <div className="gap">
-                <Tag s="absent" text={`${m.absent} غياب`} />
-                <Tag s="gold" text={`${m.rate}%`} />
+          {hrAlerts.map(m => {
+            const warnHref = waLink(m.whatsapp, waWarningText(m));
+            return (
+              <div className="row" key={'al_' + m.national_id}>
+                <MemberLine m={m} />
+                <div className="gap">
+                  <Tag s="absent" text={`${m.absent} غياب`} />
+                  {warnHref ? (
+                    <a className="btn sm red" href={warnHref} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                      <Icon name="wa" size={14} /> إرسال إنذار
+                    </a>
+                  ) : (
+                    <button className="btn sm ghost" onClick={() => copyWarning(m)}>نسخ الإنذار</button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {topVolunteers.length > 0 && (
         <div className="card">
           <b className="gap" style={{ color: 'var(--navy)' }}>
-            <Icon name="trophy" /> الأكثر التزاماً (Top Volunteers)
+            <Icon name="trophy" /> لوحة الشرف والأكثر التزاماً
           </b>
-          {topVolunteers.map((m, idx) => (
-            <div className="row" key={'top_' + m.national_id}>
-              <div className="gap">
-                <span className="rank-badge">#{idx + 1}</span>
-                <MemberLine m={m} />
+          {topVolunteers.map((m, idx) => {
+            const t = getTier(m.points);
+            return (
+              <div className="row" key={'top_' + m.national_id}>
+                <div className="gap">
+                  <span className="rank-badge">#{idx + 1}</span>
+                  <MemberLine m={m} />
+                </div>
+                <div className="gap">
+                  <span className={'tag ' + t.cls}>{t.icon} {m.points || 0} نقطة</span>
+                  <Tag s="gold" text={`${m.rate}%`} />
+                </div>
               </div>
-              <div className="gap">
-                {Number(m.hours) > 0 && <Tag s="excused" text={`${m.hours} س`} />}
-                <Tag s="present" text={`${m.present + m.late} حضور`} />
-                <Tag s="gold" text={`${m.rate}%`} />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -209,7 +246,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
       </div>
 
       <div className="card">
-        <b>ملخص الفاعليات في الفترة</b>
+        <b>ملخص الفاعليات وكشوف الحضور</b>
         {(d.events || []).length === 0 && <p className="muted">لا توجد فاعليات في هذه الفترة.</p>}
         {(d.events || []).map(ev => (
           <div key={ev.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--tint)' }}>
@@ -221,7 +258,9 @@ export function Dashboard({ say, me, onGoAdmin }) {
                 </div>
                 <small>{ev.place ? ev.place + ' • ' : ''}{ev.start_date} ← {ev.end_date} ({ev.active_days} يوم)</small>
               </div>
-              <Tag s="gold" text={`التزام ${ev.rate}%`} />
+              <button className="btn sm green" onClick={() => downloadEventSheet(ev.id)}>
+                <Icon name="excel" size={14} /> كشف Excel
+              </button>
             </div>
             <div className="gap" style={{ marginTop: 6 }}>
               <Tag s="present" text={`${ev.present} حضر`} />
@@ -229,6 +268,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
               <Tag s="excused" text={`${ev.excused} بعذر`} />
               <Tag s="absent" text={`${ev.absent} غائب`} />
               {Number(ev.hours) > 0 && <Tag s="comm" text={`${ev.hours} ساعة`} />}
+              <Tag s="gold" text={`التزام ${ev.rate}%`} />
             </div>
             <div className="bar"><span style={{ width: `${ev.rate}%` }} /></div>
           </div>
@@ -245,7 +285,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
             style={{ flex: 2, minWidth: 160, margin: 0 }}
           />
           <select value={flt} onChange={e => setFlt(e.target.value)} style={{ flex: 1, minWidth: 140, margin: 0 }}>
-            <option value="all">كل الأعضاء (الأعلى التزاماً)</option>
+            <option value="all">كل الأعضاء (الأعلى نقاطاً)</option>
             <option value="absent_top">الأكثر غياباً</option>
             <option value="alerts">تنبيهات (3+ غيابات)</option>
             <option value="unregistered">لم يسجلوا بالتطبيق</option>
@@ -253,15 +293,19 @@ export function Dashboard({ say, me, onGoAdmin }) {
           </select>
         </div>
         {members.length === 0 && <p className="muted">لا توجد نتائج مطابقة.</p>}
-        {members.map(m => (
-          <div className="row" key={m.national_id}>
-            <MemberLine m={m} extra={`${m.present} حضر • ${m.late} تأخير • ${m.excused} بعذر • ${m.absent} غياب${Number(m.hours) > 0 ? ' • ' + m.hours + ' س' : ''}`} />
-            <div className="gap">
-              <Tag s={m.account_status === 'approved' ? 'present' : m.account_status === 'pending' ? 'late' : 'absent'} text={ACC_ST[m.account_status] || m.account_status} />
-              <Tag s="gold" text={`${m.rate}%`} />
+        {members.map(m => {
+          const t = getTier(m.points);
+          return (
+            <div className="row" key={m.national_id}>
+              <MemberLine m={m} extra={`${m.present} حضر • ${m.late} تأخير • ${m.excused} بعذر • ${m.absent} غياب${Number(m.hours) > 0 ? ' • ' + m.hours + ' س' : ''}`} />
+              <div className="gap">
+                <span className={'tag ' + t.cls}>{t.icon} {m.points || 0} ن</span>
+                <Tag s={m.account_status === 'approved' ? 'present' : m.account_status === 'pending' ? 'late' : 'absent'} text={ACC_ST[m.account_status] || m.account_status} />
+                <Tag s="gold" text={`${m.rate}%`} />
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

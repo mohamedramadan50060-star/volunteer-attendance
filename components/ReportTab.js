@@ -1,19 +1,68 @@
 import { useEffect, useState, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { sb } from '../lib/supabase';
-import { COMMS, ST, TARGET_LABELS, fmt, today } from './utils';
+import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmt, today } from './utils';
 import { MemberLine, Tag } from './ui';
 import { Icon } from './Icons';
+
+function CardScanner({ day, kind, say, onScanned, onClose }) {
+  const [last, setLast] = useState('');
+
+  useEffect(() => {
+    let sc, lock = false, stopped = false;
+    (async () => {
+      const { Html5Qrcode } = await import('html5-qrcode');
+      sc = new Html5Qrcode('card-reader');
+      try {
+        await sc.start({ facingMode: 'environment' }, { fps: 10, qrbox: 220 }, async t => {
+          if (lock || stopped) return;
+          lock = true;
+          const { data, error } = await sb.rpc('scan_member_card', { p_day: day, p_card_code: t, p_kind: kind });
+          if (error) {
+            say(error.message);
+          } else {
+            const msg = data?.action === 'checked_out'
+              ? `تم انصراف ${data.name} ✅`
+              : data?.action === 'late'
+                ? `حضر (متأخر): ${data.name} ⏱️`
+                : `تم تسجيل حضور: ${data?.name} ✅`;
+            setLast(msg);
+            say(msg);
+            onScanned();
+          }
+          setTimeout(() => { lock = false; }, 1600);
+        }, () => {});
+      } catch {
+        say('تعذر فتح الكاميرا، تأكد من صلاحيات الكاميرا');
+        onClose();
+      }
+    })();
+    return () => { stopped = true; try { sc && sc.isScanning && sc.stop(); } catch {} };
+  }, [day, kind, say, onScanned, onClose]);
+
+  return (
+    <div className="modal">
+      <span className={'tag ' + (kind === 'out' ? 'excused' : 'present')}>
+        {kind === 'out' ? 'مسح كارنيه للانصراف' : 'مسح كارنيه المتطوع للحضور'}
+      </span>
+      <h3 style={{ margin: '4px 0' }}>وجّه الكاميرا لكود كارنيه المتطوع</h3>
+      <div className="qr-frame"><div id="card-reader" /></div>
+      {last && <span className="tag present">{last}</span>}
+      <button className="btn ghost" onClick={onClose}>إنهاء وإغلاق</button>
+    </div>
+  );
+}
 
 export function Report({ say, me, ask }) {
   const [days, setDays] = useState([]);
   const [day, setDay] = useState('');
   const [rows, setRows] = useState([]);
   const [c, setC] = useState('');
+  const [scanCard, setScanCard] = useState(null);
   const hb = me.role === 'high_board';
 
   useEffect(() => {
-    sb.from('event_days').select('id,day,events(name,place,target_scope,track_checkout)')
+    sb.from('event_days').select('id,day,event_id,events(name,place,target_scope,track_checkout)')
       .lte('day', today()).order('day', { ascending: false })
       .then(({ data }) => {
         setDays(data || []);
@@ -70,6 +119,13 @@ export function Report({ say, me, ask }) {
     XLSX.writeFile(wb, `${d.events.name}-${d.day}-${com || 'ALL'}-${ab ? 'absent' : 'present'}.xlsx`);
   };
 
+  const expFullEvent = async () => {
+    if (!d?.event_id) return;
+    const { data, error } = await sb.rpc('event_report', { p_event: d.event_id });
+    if (error) return say(error.message);
+    exportEventReportExcel(data, say);
+  };
+
   const manual = async (r, status) => {
     const { error } = await sb.rpc('manual_attendance', { p_day: day, p_member: r.member_id, p_status: status });
     if (error) return say(error.message);
@@ -119,6 +175,16 @@ export function Report({ say, me, ask }) {
 
   return (
     <div className="anim-up">
+      {scanCard && (
+        <CardScanner
+          day={day}
+          kind={scanCard}
+          say={say}
+          onScanned={load}
+          onClose={() => setScanCard(null)}
+        />
+      )}
+
       <div className="card">
         <label>اليوم</label>
         <select value={day} onChange={e => setDay(e.target.value)}>
@@ -138,6 +204,18 @@ export function Report({ say, me, ask }) {
           </>
         ) : (
           <Tag s="gold" text={`تقرير لجنة ${me.committee || '—'} فقط`} />
+        )}
+        {d.day === today() && (
+          <div className="gap" style={{ marginTop: 10 }}>
+            <button type="button" className="btn sm" onClick={() => setScanCard('in')}>
+              <Icon name="qr" size={15} /> مسح كارنيه متطوع (حضور)
+            </button>
+            {d.events.track_checkout && (
+              <button type="button" className="btn sm purple" onClick={() => setScanCard('out')}>
+                <Icon name="qr" size={15} /> مسح كارنيه (انصراف)
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -164,13 +242,14 @@ export function Report({ say, me, ask }) {
       )}
 
       <div className="card">
-        <b className="gap"><Icon name="excel" /> تصدير Excel لليوم</b>
+        <b className="gap"><Icon name="excel" /> تصدير كشوف Excel</b>
         <div className="gap" style={{ marginTop: 8 }}>
+          <button className="btn sm green" onClick={expFullEvent}>كشف الفاعلية كامل</button>
           {hb ? (
             <>
-              <button className="btn sm" onClick={() => exp('present')}>كل الحضور</button>
+              <button className="btn sm" onClick={() => exp('present')}>حضور اليوم</button>
               {COMMS.map(x => <button key={x} className="btn sm" onClick={() => exp('present', x)}>حضور {x}</button>)}
-              <button className="btn sm red" onClick={() => exp('absent')}>الغياب</button>
+              <button className="btn sm red" onClick={() => exp('absent')}>غياب اليوم</button>
             </>
           ) : (
             <>

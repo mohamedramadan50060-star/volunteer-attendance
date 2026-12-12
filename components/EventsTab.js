@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
-import { EVENT_TARGETS, TARGET_LABELS, today } from './utils';
+import { EVENT_TARGETS, TARGET_LABELS, eventInviteText, exportEventReportExcel, today } from './utils';
 import { Icon } from './Icons';
 
 function QR({ day, kind, title, onClose, say }) {
@@ -27,7 +27,7 @@ function QR({ day, kind, title, onClose, say }) {
         {kind === 'out' ? 'كود تسجيل الانصراف' : 'كود تسجيل الحضور'}
       </span>
       <h3 style={{ margin: '4px 0' }}>{title}</h3>
-      <div className="qr-card">{t && <QRCodeSVG value={t} size={260} />}</div>
+      <div className="qr-card">{t && <QRCodeSVG value={t} size={250} />}</div>
       <p>يتجدد الكود تلقائياً خلال <b>{n}</b> ثانية</p>
       <button className="btn ghost" onClick={onClose}>إغلاق</button>
     </div>
@@ -73,6 +73,22 @@ export function Events({ say, me, ask }) {
     say('تم إنشاء الفاعلية ✅');
     setF(prev => ({ ...prev, name: '', place: '' }));
     load();
+  };
+
+  const copyInvite = async e => {
+    const txt = eventInviteText(e);
+    try {
+      await navigator.clipboard.writeText(txt);
+      say('تم نسخ رسالة الدعوة للواتساب ✅');
+    } catch {
+      window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const downloadEventSheet = async e => {
+    const { data, error } = await sb.rpc('event_report', { p_event: e.id });
+    if (error) return say(error.message);
+    exportEventReportExcel(data, say);
   };
 
   const del = e => {
@@ -150,6 +166,15 @@ export function Events({ say, me, ask }) {
             </div>
           </div>
           <div className="gap" style={{ marginTop: 8 }}>
+            <button type="button" className="btn sm ghost" onClick={() => copyInvite(e)}>
+              <Icon name="wa" size={14} /> نسخ دعوة واتساب
+            </button>
+            <button type="button" className="btn sm green" onClick={() => downloadEventSheet(e)}>
+              <Icon name="excel" size={14} /> كشف الفاعلية Excel
+            </button>
+            {hb && <button type="button" className="btn sm red" onClick={() => del(e)}>حذف</button>}
+          </div>
+          <div className="gap" style={{ marginTop: 8 }}>
             {[...e.event_days].sort((a, b) => a.day.localeCompare(b.day)).map(d => (
               <div key={d.id} className="gap">
                 <button
@@ -168,7 +193,6 @@ export function Events({ say, me, ask }) {
                 )}
               </div>
             ))}
-            {hb && <button className="btn sm red" onClick={() => del(e)}>حذف</button>}
           </div>
         </div>
       ))}

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { sb } from '../lib/supabase';
 import { dig } from '../components/utils';
 import { Dialog } from '../components/ui';
@@ -11,6 +11,8 @@ import { Events } from '../components/EventsTab';
 import { Report } from '../components/ReportTab';
 import { Admin } from '../components/AdminTab';
 import { Me } from '../components/MeTab';
+import { IdCardModal } from '../components/IdCardModal';
+import { SideDrawer } from '../components/SideDrawer';
 
 export default function App() {
   const [s, setS] = useState(undefined);
@@ -18,9 +20,16 @@ export default function App() {
   const [req, setReq] = useState(null);
   const [pendingNid, setPendingNid] = useState('');
   const [alerts, setAlerts] = useState(0);
+  const [myStats, setMyStats] = useState(null);
   const [tab, setTab] = useState('home');
   const [msg, setMsg] = useState('');
   const [modal, setModal] = useState(null);
+  const [showCard, setShowCard] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [notifState, setNotifState] = useState('default');
+  const swRegRef = useRef(null);
 
   const say = useCallback(m => {
     setMsg(m);
@@ -28,6 +37,85 @@ export default function App() {
   }, []);
 
   const ask = useCallback(cfg => setModal(cfg), []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    setIsInstalled(standalone);
+    if ('Notification' in window) setNotifState(Notification.permission);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').then(reg => {
+        swRegRef.current = reg;
+      }).catch(() => {});
+    }
+
+    const onPrompt = e => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+      say('تم تثبيت التطبيق بنجاح ✅');
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [say]);
+
+  const handleInstall = async () => {
+    if (isInstalled) return say('التطبيق مثبّت بالفعل ✅');
+    if (installPrompt) {
+      installPrompt.prompt();
+      const res = await installPrompt.userChoice;
+      if (res.outcome === 'accepted') setInstallPrompt(null);
+      return;
+    }
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    ask({
+      type: 'confirm',
+      title: isIos ? 'تثبيت التطبيق على iPhone' : 'تثبيت التطبيق على الموبايل',
+      body: isIos
+        ? 'اضغط على زر المشاركة (Share ⬆️) أسفل متصفح Safari ثم اختر "إضافة إلى الشاشة الرئيسية" (Add to Home Screen).'
+        : 'من قائمة المتصفح (⋮) بالأعلى اختر "تثبيت التطبيق" أو "إضافة إلى الشاشة الرئيسية" (Install App / Add to Home Screen).',
+      confirmText: 'فهمت'
+    });
+  };
+
+  const handleEnableNotifs = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+      return ask({
+        type: 'confirm',
+        title: 'تفعيل الإشعارات',
+        body: isIos
+          ? 'على iPhone (iOS 16.4+) يجب أولاً تثبيت التطبيق على الشاشة الرئيسية من Safari (Share ⬆️ ← Add to Home Screen)، ثم فتحه وتفعيل الإشعارات.'
+          : 'المتصفح الحالي لا يدعم إشعارات الويب، جرّب Chrome أو Safari المحدث.',
+        confirmText: 'حسناً'
+      });
+    }
+    if (Notification.permission === 'denied') {
+      return say('الإشعارات محظورة — افتح إعدادات الموقع في المتصفح واسمح بالإشعارات');
+    }
+    const perm = await Notification.requestPermission();
+    setNotifState(perm);
+    if (perm === 'granted') {
+      say('تم تفعيل الإشعارات بنجاح 🔔');
+      const title = 'فريق المتطوعين';
+      const opts = { body: 'تم تفعيل الإشعارات على جهازك بنجاح 🔔', icon: '/icon-192.png', dir: 'rtl', lang: 'ar' };
+      try {
+        const reg = swRegRef.current || await navigator.serviceWorker?.ready;
+        if (reg && reg.showNotification) await reg.showNotification(title, opts);
+        else new Notification(title, opts);
+      } catch {}
+    } else {
+      say('لم يتم منح إذن الإشعارات');
+    }
+  };
 
   const loadAlerts = useCallback(async role => {
     if (role !== 'high_board') return setAlerts(0);
@@ -40,7 +128,7 @@ export default function App() {
   }, []);
 
   const load = useCallback(async ss => {
-    if (!ss) { setMe(null); setReq(null); setAlerts(0); return; }
+    if (!ss) { setMe(null); setReq(null); setAlerts(0); setMyStats(null); return; }
     const { data } = await sb.from('profiles').select('*').eq('id', ss.user.id).maybeSingle();
     if (data) {
       setMe(data);
@@ -83,6 +171,16 @@ export default function App() {
     });
   };
 
+  const approved = me && me.status === 'approved';
+  const staff = approved && me.role !== 'member';
+  const hb = approved && me.role === 'high_board';
+  const allTabs = approved ? [
+    ['home', 'home', 'الرئيسية'],
+    ...(staff ? [['dash', 'dash', 'الداشبورد'], ['events', 'events', 'الفاعليات'], ['report', 'report', 'الحضور']] : []),
+    ...(hb ? [['admin', 'admin', 'الإدارة', alerts]] : []),
+    ['me', 'me', 'حسابي']
+  ] : [];
+
   let body;
   if (s === undefined || (s && me === null)) {
     body = <p className="center muted">جاري التحميل…</p>;
@@ -91,7 +189,7 @@ export default function App() {
   } else if (me === false) {
     if (req && req.status === 'pending') {
       body = (
-        <div className="center card anim-up" style={{ padding: 22 }}>
+        <div className="center card anim-up" style={{ padding: 20 }}>
           <img src="/logo.png" alt="" className="logo-hero" />
           <h3>طلب انضمامك قيد المراجعة</h3>
           <p className="muted">
@@ -102,7 +200,7 @@ export default function App() {
       );
     } else if (req && req.status === 'rejected') {
       body = (
-        <div className="center card anim-up" style={{ padding: 22 }}>
+        <div className="center card anim-up" style={{ padding: 20 }}>
           <img src="/logo.png" alt="" className="logo-hero" />
           <h3>تم رفض طلب الانضمام</h3>
           <p className="muted">تواصل مع الـ High Board للمراجعة.</p>
@@ -112,9 +210,9 @@ export default function App() {
     } else {
       body = <LinkNid say={say} out={out} initialNid={pendingNid} onDone={() => load(s)} />;
     }
-  } else if (me.status !== 'approved') {
+  } else if (!approved) {
     body = (
-      <div className="center card anim-up" style={{ padding: 22 }}>
+      <div className="center card anim-up" style={{ padding: 20 }}>
         <img src="/logo.png" alt="" className="logo-hero" />
         <h3>{me.status === 'rejected' ? 'تم رفض طلبك' : 'حسابك قيد المراجعة'}</h3>
         <p className="muted">
@@ -128,17 +226,19 @@ export default function App() {
       </div>
     );
   } else {
-    const staff = me.role !== 'member';
-    const hb = me.role === 'high_board';
-    const tabs = [
-      ['home', 'home', 'الرئيسية'],
-      ...(staff ? [['dash', 'dash', 'الداشبورد'], ['events', 'events', 'الفاعليات'], ['report', 'report', 'الحضور']] : []),
-      ...(hb ? [['admin', 'admin', 'الإدارة', alerts]] : []),
-      ['me', 'me', 'حسابي']
-    ];
     body = <>
       <main>
-        {tab === 'home' && <Home say={say} me={me} alerts={alerts} onGoAdmin={() => setTab('admin')} ask={ask} />}
+        {tab === 'home' && (
+          <Home
+            say={say}
+            me={me}
+            alerts={alerts}
+            onGoAdmin={() => setTab('admin')}
+            ask={ask}
+            onOpenCard={() => setShowCard(true)}
+            onStats={setMyStats}
+          />
+        )}
         {tab === 'dash' && staff && <Dashboard say={say} me={me} onGoAdmin={() => setTab('admin')} />}
         {tab === 'events' && staff && <Events say={say} me={me} ask={ask} />}
         {tab === 'report' && staff && <Report say={say} me={me} ask={ask} />}
@@ -146,10 +246,10 @@ export default function App() {
         {tab === 'me' && <Me me={me} say={say} reload={() => load(s)} out={out} />}
       </main>
       <nav>
-        {tabs.map(([k, ic, t, b]) => (
+        {allTabs.map(([k, ic, t, b]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
             {b > 0 && <span className="badge">{b}</span>}
-            <Icon name={ic} size={19} />
+            <Icon name={ic} size={18} />
             <span>{t}</span>
           </button>
         ))}
@@ -160,20 +260,45 @@ export default function App() {
   return <>
     <header>
       <div className="brand">
+        <button type="button" className="icon-btn" onClick={() => setDrawer(true)} aria-label="فتح القائمة الجانبية">
+          <Icon name="menu" size={20} />
+        </button>
         <img src="/logo.png" alt="logo" />
         <div>
           <b>فريق المتطوعين</b>
           <small>اتحاد طلاب جامعة الإسكندرية</small>
         </div>
       </div>
-      {me && me.status === 'approved' && (
-        <span className={'tag comm ' + (me.role === 'high_board' ? 'hb' : '')}>
-          {me.committee || (me.role === 'high_board' ? 'High Board' : me.role)}
-        </span>
+      {approved && (
+        <button
+          type="button"
+          className={'tag comm ' + (me.role === 'high_board' ? 'hb' : '')}
+          style={{ border: 0, cursor: 'pointer' }}
+          onClick={() => setShowCard(true)}
+        >
+          🪪 {me.committee || (me.role === 'high_board' ? 'High Board' : me.role)}
+        </button>
       )}
     </header>
     {msg && <div className="toast">{msg}</div>}
     <Dialog modal={modal} onClose={() => setModal(null)} />
+    {showCard && approved && <IdCardModal me={me} stats={myStats} onClose={() => setShowCard(false)} />}
+    <SideDrawer
+      open={drawer}
+      onClose={() => setDrawer(false)}
+      me={approved ? me : null}
+      stats={myStats}
+      tabs={allTabs}
+      activeTab={tab}
+      onSelectTab={setTab}
+      onOpenCard={() => setShowCard(true)}
+      canInstall={!!installPrompt}
+      isInstalled={isInstalled}
+      onInstall={handleInstall}
+      notifState={notifState}
+      onEnableNotifs={handleEnableNotifs}
+      onSignOut={() => sb.auth.signOut()}
+    />
     {body}
   </>;
 }
