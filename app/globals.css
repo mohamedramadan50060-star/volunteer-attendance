@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light only;
   --blue: #0b4a8f;
   --blue2: #1565c0;
   --navy: #082347;
@@ -40,7 +41,10 @@ header {
   box-shadow: 0 2px 12px rgba(8, 35, 71, 0.05);
 }
 .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.brand img { height: 42px; width: auto; border-radius: 10px; flex-shrink: 0; }
+.brand img, .logo-badge {
+  height: 44px; width: 44px; object-fit: contain; padding: 3px;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; flex-shrink: 0;
+}
 .brand b { color: var(--navy); font-size: clamp(0.88rem, 3.8vw, 1rem); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand small { display: block; color: var(--muted); font-size: clamp(0.68rem, 2.8vw, 0.78rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -286,7 +290,15 @@ nav button.on { color: var(--blue); font-weight: 700; border-top-color: var(--bl
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; text-align: center;
   animation: fadeIn 0.2s ease;
 }
-.qr-card { background: #fff; padding: 16px; border-radius: 20px; border: 3px solid var(--gold); box-shadow: 0 12px 32px rgba(10, 47, 92, 0.14); }
+.qr-card { background: #fff; padding: 14px; border-radius: 20px; border: 3px solid var(--gold); box-shadow: 0 12px 32px rgba(10, 47, 92, 0.14); }
+.qr-safe {
+  background: #ffffff !important;
+  color: #000000 !important;
+  color-scheme: light only;
+  forced-color-adjust: none;
+  -webkit-forced-color-adjust: none;
+}
+.qr-safe svg { display: block; background: #ffffff !important; border-radius: 8px; }
 .qr-frame { padding: 10px; border-radius: 18px; border: 3px solid var(--blue); background: #fff; box-shadow: 0 10px 28px rgba(11, 74, 143, 0.18); }
 #reader, #card-reader { width: min(88vw, 320px); border-radius: 12px; overflow: hidden; }
 
@@ -310,18 +322,58 @@ nav button.on { color: var(--blue); font-weight: 700; border-top-color: var(--bl
 }
 
 .center { max-width: 420px; margin: 22px auto; text-align: center; padding: 0 12px; }
-.logo-hero { width: clamp(120px, 38vw, 155px); height: auto; border-radius: 18px; }
+.logo-hero {
+  width: clamp(136px, 40vw, 172px); height: clamp(136px, 40vw, 172px);
+  object-fit: contain; padding: 10px; background: #fff;
+  border: 2px solid var(--line); border-radius: 24px; box-shadow: var(--shadow);
+}
+
+/* شاشة الترحيب التفاعلية */
+.splash-screen {
+  position: fixed; inset: 0; z-index: 100; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: radial-gradient(circle at 50% 35%, #1258ad 0%, #082347 72%, #051630 100%);
+  color: #fff; text-align: center;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+.splash-screen.leaving { opacity: 0; transform: scale(1.03); pointer-events: none; }
+.splash-orb {
+  position: absolute; border-radius: 50%; filter: blur(40px); opacity: 0.45; pointer-events: none;
+}
+.splash-orb.orb1 { width: 220px; height: 220px; background: #c9961f; top: 10%; right: 10%; animation: floatOrb 4s ease-in-out infinite; }
+.splash-orb.orb2 { width: 260px; height: 260px; background: #1c7be8; bottom: 8%; left: 8%; animation: floatOrb 5s ease-in-out infinite reverse; }
+.splash-card { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; animation: popIn 0.45s ease; }
+.splash-ring {
+  padding: 6px; border-radius: 34px;
+  background: linear-gradient(135deg, #f3c651, #ffffff 50%, #c9961f);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.35);
+  animation: pulseLogo 1.8s ease-in-out infinite;
+}
+.splash-logo-frame {
+  width: clamp(138px, 38vw, 168px); height: clamp(138px, 38vw, 168px);
+  background: #fff; border-radius: 28px; padding: 10px;
+  display: flex; align-items: center; justify-content: center;
+}
+.splash-logo-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.splash-card h2 { margin: 8px 0 0; font-size: clamp(1.3rem, 5vw, 1.65rem); }
+.splash-card p { margin: 0; color: #d6e6fb; font-size: 0.92rem; }
+.splash-card small { color: #b7cff0; font-size: 0.76rem; margin-top: 2px; }
+.splash-loader { width: 150px; height: 4px; background: rgba(255, 255, 255, 0.2); border-radius: 99px; overflow: hidden; margin-top: 8px; }
+.splash-loader span { display: block; height: 100%; background: linear-gradient(90deg, #f2be3d, #fff); border-radius: 99px; animation: loadBar 1.25s ease forwards; }
 
 @media (max-width: 380px) {
   main { padding: 8px; }
-  .brand img { height: 36px; }
+  .brand img, .logo-badge { height: 38px; width: 38px; }
   .card { padding: 11px; border-radius: 14px; }
   .stats > div { min-width: 72px; padding: 8px 4px; }
   .btn.sm { padding: 5px 8px; font-size: 0.72rem; }
 }
 
-.anim-up { animation: fadeUp 0.28s ease both; }
-@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.anim-up { animation: fadeUp 0.24s ease; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes popIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
 @keyframes slideInRight { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes pulseLogo { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); } }
+@keyframes floatOrb { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-14px); } }
+@keyframes loadBar { from { width: 0%; } to { width: 100%; } }

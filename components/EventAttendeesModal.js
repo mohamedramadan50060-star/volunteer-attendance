@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { sb } from '../lib/supabase';
 import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmtClock, fmtTime } from './utils';
-import { MemberLine, Tag } from './ui';
+import { MemberLine, Portal, Tag } from './ui';
 import { Icon } from './Icons';
 
 export function EventAttendeesModal({ eventId, me, say, onClose }) {
@@ -33,8 +33,9 @@ export function EventAttendeesModal({ eventId, me, say, onClose }) {
   });
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog-box event-sheet-modal" onClick={e => e.stopPropagation()}>
+    <Portal>
+      <div className="dialog-backdrop" onClick={onClose}>
+        <div className="dialog-box event-sheet-modal" onClick={e => e.stopPropagation()}>
         <div className="row" style={{ paddingTop: 0 }}>
           <div>
             <b>{ev ? `👥 كشف حضور: ${ev.name}` : 'جاري التحميل…'}</b>
@@ -122,5 +123,6 @@ export function EventAttendeesModal({ eventId, me, say, onClose }) {
         )}
       </div>
     </div>
+    </Portal>
   );
 }

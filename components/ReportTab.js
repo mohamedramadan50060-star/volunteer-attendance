@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { sb } from '../lib/supabase';
 import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmt, today } from './utils';
-import { MemberLine, Tag } from './ui';
+import { MemberLine, Portal, Tag } from './ui';
 import { Icon } from './Icons';
 import { EventAttendeesModal } from './EventAttendeesModal';
 
@@ -42,15 +42,17 @@ function CardScanner({ day, kind, say, onScanned, onClose }) {
   }, [day, kind, say, onScanned, onClose]);
 
   return (
-    <div className="modal">
-      <span className={'tag ' + (kind === 'out' ? 'excused' : 'present')}>
-        {kind === 'out' ? 'مسح كارنيه للانصراف' : 'مسح كارنيه المتطوع للحضور'}
-      </span>
-      <h3 style={{ margin: '4px 0' }}>وجّه الكاميرا لكود كارنيه المتطوع</h3>
-      <div className="qr-frame"><div id="card-reader" /></div>
-      {last && <span className="tag present">{last}</span>}
-      <button className="btn ghost" onClick={onClose}>إنهاء وإغلاق</button>
-    </div>
+    <Portal>
+      <div className="modal">
+        <span className={'tag ' + (kind === 'out' ? 'excused' : 'present')}>
+          {kind === 'out' ? 'مسح كارنيه للانصراف' : 'مسح كارنيه المتطوع للحضور'}
+        </span>
+        <h3 style={{ margin: '4px 0' }}>وجّه الكاميرا لكود كارنيه المتطوع</h3>
+        <div className="qr-frame"><div id="card-reader" /></div>
+        {last && <span className="tag present">{last}</span>}
+        <button className="btn ghost" onClick={onClose}>إنهاء وإغلاق</button>
+      </div>
+    </Portal>
   );
 }
 

@@ -1,11 +1,13 @@
 import { Icon } from './Icons';
+import { Portal } from './ui';
 
 export function NotificationsModal({ open, onClose, items, readIds, onMarkAllRead }) {
   if (!open) return null;
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog-box notif-modal" onClick={e => e.stopPropagation()}>
+    <Portal>
+      <div className="dialog-backdrop" onClick={onClose}>
+        <div className="dialog-box notif-modal" onClick={e => e.stopPropagation()}>
         <div className="row" style={{ paddingTop: 0 }}>
           <b className="gap"><Icon name="bell" /> الإشعارات والرسائل ({items.length})</b>
           <div className="gap">
@@ -39,5 +41,6 @@ export function NotificationsModal({ open, onClose, items, readIds, onMarkAllRea
         </div>
       </div>
     </div>
+    </Portal>
   );
 }

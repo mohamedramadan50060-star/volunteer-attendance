@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './Icons';
+import { Portal } from './ui';
 
 export function CertificateModal({ cert, me, onClose, say }) {
   const [url, setUrl] = useState('');
@@ -149,8 +150,9 @@ export function CertificateModal({ cert, me, onClose, say }) {
   };
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog-box cert-modal" onClick={e => e.stopPropagation()}>
+    <Portal>
+      <div className="dialog-backdrop" onClick={onClose}>
+        <div className="dialog-box cert-modal" onClick={e => e.stopPropagation()}>
         <div className="row" style={{ paddingTop: 0 }}>
           <b>🎓 شهادة الشكر والتقدير</b>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="إغلاق">
@@ -177,5 +179,6 @@ export function CertificateModal({ cert, me, onClose, say }) {
         )}
       </div>
     </div>
+    </Portal>
   );
 }

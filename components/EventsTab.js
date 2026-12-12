@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
 import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmtClock, today } from './utils';
 import { Icon } from './Icons';
+import { Portal } from './ui';
 import { EventAttendeesModal } from './EventAttendeesModal';
 
 function QR({ day, kind, title, onClose, say }) {
@@ -23,15 +24,28 @@ function QR({ day, kind, title, onClose, say }) {
   }, [day, kind, onClose, say]);
 
   return (
-    <div className="modal">
-      <span className={'tag ' + (kind === 'out' ? 'excused' : 'present')}>
-        {kind === 'out' ? 'كود تسجيل الانصراف' : 'كود تسجيل الحضور'}
-      </span>
-      <h3 style={{ margin: '4px 0' }}>{title}</h3>
-      <div className="qr-card">{t && <QRCodeSVG value={t} size={250} />}</div>
-      <p>يتجدد الكود تلقائياً خلال <b>{n}</b> ثانية</p>
-      <button className="btn ghost" onClick={onClose}>إغلاق</button>
-    </div>
+    <Portal>
+      <div className="modal">
+        <span className={'tag ' + (kind === 'out' ? 'excused' : 'present')}>
+          {kind === 'out' ? 'كود تسجيل الانصراف' : 'كود تسجيل الحضور'}
+        </span>
+        <h3 style={{ margin: '4px 0' }}>{title}</h3>
+        <div className="qr-card qr-safe">
+          {t && (
+            <QRCodeSVG
+              value={t}
+              size={250}
+              bgColor="#ffffff"
+              fgColor="#000000"
+              includeMargin
+              level="M"
+            />
+          )}
+        </div>
+        <p>يتجدد الكود تلقائياً خلال <b>{n}</b> ثانية</p>
+        <button className="btn ghost" onClick={onClose}>إغلاق</button>
+      </div>
+    </Portal>
   );
 }
 

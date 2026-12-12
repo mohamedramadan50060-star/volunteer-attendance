@@ -14,6 +14,7 @@ import { Me } from '../components/MeTab';
 import { IdCardModal } from '../components/IdCardModal';
 import { SideDrawer } from '../components/SideDrawer';
 import { NotificationsModal } from '../components/NotificationsModal';
+import { SplashScreen } from '../components/SplashScreen';
 
 export default function App() {
   const [s, setS] = useState(undefined);
@@ -34,6 +35,7 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [notifState, setNotifState] = useState('default');
+  const [showSplash, setShowSplash] = useState(true);
   const swRegRef = useRef(null);
 
   const say = useCallback(m => {
@@ -49,6 +51,8 @@ export default function App() {
     setIsInstalled(standalone);
     if ('Notification' in window) setNotifState(Notification.permission);
     try {
+      if (sessionStorage.getItem('va_splashed')) setShowSplash(false);
+      else sessionStorage.setItem('va_splashed', '1');
       const saved = JSON.parse(localStorage.getItem('va_read_notifs') || '[]');
       if (Array.isArray(saved)) setReadIds(saved);
     } catch {}
@@ -318,12 +322,13 @@ export default function App() {
   }
 
   return <>
+    {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
     <header>
       <div className="brand">
         <button type="button" className="icon-btn" onClick={() => setDrawer(true)} aria-label="فتح القائمة الجانبية">
           <Icon name="menu" size={20} />
         </button>
-        <img src="/logo.png" alt="logo" />
+        <img src="/logo.png" alt="logo" className="logo-badge" />
         <div>
           <b>فريق المتطوعين</b>
           <small>اتحاد طلاب جامعة الإسكندرية</small>

@@ -1,6 +1,19 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ST, waLink } from './utils';
 import { Icon } from './Icons';
+
+export function Portal({ children }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, []);
+  if (!mounted) return null;
+  return createPortal(children, document.body);
+}
 
 export function Tag({ s, text }) {
   return <span className={'tag ' + (s || '')}>{text || ST[s] || s}</span>;
@@ -70,27 +83,29 @@ export function Dialog({ modal, onClose }) {
   const submit = e => {
     e.preventDefault();
     if (modal.type === 'prompt' && !val.trim()) return;
-    modal.onConfirm(modal.type === 'prompt' ? val.trim() : true);
+    modal.onConfirm && modal.onConfirm(modal.type === 'prompt' ? val.trim() : true);
     onClose();
   };
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <form className="dialog-box" onClick={e => e.stopPropagation()} onSubmit={submit}>
-        <h3>{modal.title}</h3>
-        {modal.body && <p>{modal.body}</p>}
-        {modal.type === 'prompt' && (
-          <input
-            autoFocus
-            placeholder={modal.placeholder || ''}
-            value={val}
-            onChange={e => setVal(e.target.value)}
-          />
-        )}
-        <div className="dialog-actions">
-          <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button type="submit" className={'btn ' + (modal.danger ? 'red' : '')}>{modal.confirmText || 'تأكيد'}</button>
-        </div>
-      </form>
-    </div>
+    <Portal>
+      <div className="dialog-backdrop" onClick={onClose}>
+        <form className="dialog-box" onClick={e => e.stopPropagation()} onSubmit={submit}>
+          <h3>{modal.title}</h3>
+          {modal.body && <p>{modal.body}</p>}
+          {modal.type === 'prompt' && (
+            <input
+              autoFocus
+              placeholder={modal.placeholder || ''}
+              value={val}
+              onChange={e => setVal(e.target.value)}
+            />
+          )}
+          <div className="dialog-actions">
+            <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
+            <button type="submit" className={'btn ' + (modal.danger ? 'red' : '')}>{modal.confirmText || 'تأكيد'}</button>
+          </div>
+        </form>
+      </div>
+    </Portal>
   );
 }

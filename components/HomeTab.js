@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
 import { TARGET_LABELS, addMinutesToTime, fmtClock, fmtTime, getDeviceId, getTier, today } from './utils';
-import { Tag } from './ui';
+import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 
@@ -235,10 +235,12 @@ function Scanner({ say, onClose, onLockedLate }) {
   }, [say, onClose, onLockedLate]);
 
   return (
-    <div className="modal">
-      <h3>وجّه الكاميرا نحو كود QR</h3>
-      <div className="qr-frame"><div id="reader" /></div>
-      <button className="btn ghost" onClick={onClose}>إلغاء</button>
-    </div>
+    <Portal>
+      <div className="modal">
+        <h3>وجّه الكاميرا نحو كود QR</h3>
+        <div className="qr-frame"><div id="reader" /></div>
+        <button className="btn ghost" onClick={onClose}>إلغاء</button>
+      </div>
+    </Portal>
   );
 }

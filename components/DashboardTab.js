@@ -8,6 +8,7 @@ import {
 import { MemberLine, Ring, Tag } from './ui';
 import { Icon } from './Icons';
 import { EventAttendeesModal } from './EventAttendeesModal';
+import { CommitteeRosterModal } from './CommitteeRosterModal';
 
 export function Dashboard({ say, me, onGoAdmin }) {
   const [d, setD] = useState(null);
@@ -16,6 +17,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
   const [q, setQ] = useState('');
   const [flt, setFlt] = useState('all');
   const [viewEv, setViewEv] = useState(null);
+  const [viewComm, setViewComm] = useState(null);
   const hb = me.role === 'high_board';
 
   const load = useCallback((fDate = from, tDate = to) => {
@@ -100,6 +102,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
   return (
     <div className="anim-up">
       {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
+      {viewComm && <CommitteeRosterModal committee={viewComm} members={allMembers} say={say} onClose={() => setViewComm(null)} />}
 
       <div className="card hero-dash">
         <div className="row" style={{ padding: 0, borderBottom: 0 }}>
@@ -222,7 +225,12 @@ export function Dashboard({ say, me, onGoAdmin }) {
           <div key={c.committee} style={{ padding: '10px 0', borderBottom: '1px solid var(--tint)' }}>
             <div className="row" style={{ padding: 0, borderBottom: 0 }}>
               <div>
-                <b>{c.committee}</b>
+                <div className="gap">
+                  <b>{c.committee}</b>
+                  <button type="button" className="btn sm ghost" onClick={() => setViewComm(c.committee)}>
+                    👥 كشف اللجنة
+                  </button>
+                </div>
                 <small>{c.members} عضو ({c.approved} مفعل) • {c.hours} ساعة تطوع</small>
               </div>
               <div className="gap">

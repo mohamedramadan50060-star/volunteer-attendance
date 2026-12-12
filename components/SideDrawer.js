@@ -1,5 +1,6 @@
 import { getTier } from './utils';
 import { Icon } from './Icons';
+import { Portal } from './ui';
 
 export function SideDrawer({
   open,
@@ -23,16 +24,17 @@ export function SideDrawer({
   const comm = me?.committee || (me?.role === 'high_board' ? 'High Board' : 'متطوع');
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer" onClick={e => e.stopPropagation()} aria-label="القائمة الجانبية">
-        <div className="drawer-top">
-          <div className="brand">
-            <img src="/logo.png" alt="logo" style={{ height: 40, borderRadius: 10 }} />
-            <div>
-              <b style={{ fontSize: '.92rem' }}>{me?.name || 'فريق المتطوعين'}</b>
-              <small>{comm} • {tier.icon} {pts} نقطة</small>
+    <Portal>
+      <div className="drawer-backdrop" onClick={onClose}>
+        <aside className="drawer" onClick={e => e.stopPropagation()} aria-label="القائمة الجانبية">
+          <div className="drawer-top">
+            <div className="brand">
+              <img src="/logo.png" alt="logo" className="logo-badge" />
+              <div>
+                <b style={{ fontSize: '.92rem' }}>{me?.name || 'فريق المتطوعين'}</b>
+                <small>{comm} • {tier.icon} {pts} نقطة</small>
+              </div>
             </div>
-          </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="إغلاق القائمة">
             <Icon name="close" size={18} />
           </button>
@@ -100,5 +102,6 @@ export function SideDrawer({
         </div>
       </aside>
     </div>
+    </Portal>
   );
 }
