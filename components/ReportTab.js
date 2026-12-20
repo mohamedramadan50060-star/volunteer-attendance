@@ -71,10 +71,13 @@ export function Report({ say, me, ask }) {
     sb.from('event_days').select('id,day,event_id,events(name,place,target_scope,track_checkout)')
       .lte('day', today()).order('day', { ascending: false })
       .then(({ data }) => {
-        setDays(data || []);
-        if (data && data[0]) setDay(data[0].id);
+        const list = (data || []).filter(
+          x => hb || (x.events && (x.events.target_scope === 'ALL' || x.events.target_scope === me.committee))
+        );
+        setDays(list);
+        if (list[0]) setDay(list[0].id);
       });
-  }, []);
+  }, [hb, me.committee]);
 
   const load = useCallback(() => {
     if (day) {

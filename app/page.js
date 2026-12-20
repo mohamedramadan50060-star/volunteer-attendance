@@ -37,6 +37,7 @@ export default function App() {
   const [notifState, setNotifState] = useState('default');
   const [showSplash, setShowSplash] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
+  const [dataLoadedAt, setDataLoadedAt] = useState(0);
   const swRegRef = useRef(null);
 
   const say = useCallback(m => {
@@ -210,6 +211,7 @@ export default function App() {
           const uList = u || [];
           setHistData(hList);
           setUpData(uList);
+          setDataLoadedAt(Date.now());
           try {
             localStorage.setItem('va_offline_cache', JSON.stringify({ me: data, histData: hList, upData: uList, at: Date.now() }));
           } catch {}
@@ -395,6 +397,8 @@ export default function App() {
             onData={onHomeData}
             isOffline={isOffline}
             cachedHist={histData}
+            cachedUp={upData}
+            dataLoadedAt={dataLoadedAt}
           />
         )}
         {tab === 'dash' && staff && <Dashboard say={say} me={me} onGoAdmin={() => setTab('admin')} />}

@@ -74,8 +74,11 @@ export function Events({ say, me, ask }) {
 
   const load = useCallback(() => {
     sb.from('events').select('*,event_days(id,day,certificate_enabled)').order('start_date', { ascending: false })
-      .then(({ data }) => setEv(data || []));
-  }, []);
+      .then(({ data }) => {
+        const list = data || [];
+        setEv(hb ? list : list.filter(x => x.target_scope === 'ALL' || x.target_scope === me.committee));
+      });
+  }, [hb, me.committee]);
 
   useEffect(() => { load(); }, [load]);
 

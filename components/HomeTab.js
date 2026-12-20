@@ -5,14 +5,23 @@ import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 
-export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist }) {
+export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, dataLoadedAt }) {
   const [h, setH] = useState(cachedHist || []);
-  const [up, setUp] = useState([]);
+  const [up, setUp] = useState(cachedUp || []);
   const [scan, setScan] = useState(false);
   const [cert, setCert] = useState(null);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    if (Array.isArray(cachedHist)) setH(cachedHist);
+  }, [cachedHist]);
+
+  useEffect(() => {
+    if (Array.isArray(cachedUp)) setUp(cachedUp);
+  }, [cachedUp]);
+
+  const load = useCallback(async (force = false) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!force && dataLoadedAt && Date.now() - dataLoadedAt < 4000) return;
     const [{ data: hist }, { data: upcoming }] = await Promise.all([
       sb.rpc('my_history'),
       sb.rpc('my_upcoming')
@@ -22,9 +31,9 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
     setH(list);
     setUp(upList);
     if (onData) onData(list, upList);
-  }, [onData]);
+  }, [onData, dataLoadedAt]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(false); }, [load]);
 
   const att = h.filter(x => x.status === 'present' || x.status === 'late').length;
   const totalAbsent = h.filter(x => x.status === 'absent').length;
@@ -48,7 +57,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
         if (error) return say(error.message);
         triggerPush(sb, 'new_excuse');
         say('تم إرسال طلب العذر للمراجعة ✅');
-        load();
+        load(true);
       }
     });
   };
@@ -65,7 +74,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
         if (error) return say(error.message);
         triggerPush(sb, 'new_late');
         say('تم إرسال طلب الموافقة للـ Board ✅');
-        load();
+        load(true);
       }
     });
   };
@@ -124,7 +133,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
         <Scanner
           say={say}
           onLockedLate={dayId => { setScan(false); requestLateEntry(dayId); }}
-          onClose={() => { setScan(false); load(); }}
+          onClose={() => { setScan(false); load(true); }}
         />
       )}
 
