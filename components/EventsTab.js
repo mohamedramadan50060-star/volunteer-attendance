@@ -155,7 +155,7 @@ export function Events({ say, me, ask }) {
   const sendEventPush = async (evObj, kind, label) => {
     const res = await triggerPush(sb, kind, evObj.id);
     if (!res || res.error) return say(res?.error || 'تعذر إرسال الإشعارات');
-    say(`تم إرسال ${label} إلى ${res.sent || 0} جهاز 🔔`);
+    say(`تم إرسال ${label} لحسابات الأعضاء (+ ${res.sent || 0} إشعار Push) 🔔`);
   };
 
   const copyInvite = async e => {

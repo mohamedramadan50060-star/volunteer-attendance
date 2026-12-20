@@ -15,8 +15,24 @@ export const EVENT_TARGETS = [
   ['BOARD', 'Heads و High Board فقط']
 ];
 export const TARGET_LABELS = Object.fromEntries(EVENT_TARGETS);
-export const ST = { present: 'حضر', late: 'متأخر', excused: 'غياب بعذر', absent: 'غائب', open: 'اليوم', upcoming: 'قادم' };
+export const ST = {
+  present: 'حضر',
+  late: 'متأخر',
+  late_excused: 'متأخر بعذر',
+  late_penalty: 'متأخر بدون عذر (خصم)',
+  excused: 'غياب بعذر',
+  absent: 'غائب',
+  open: 'اليوم',
+  upcoming: 'قادم'
+};
 export const ACC_ST = { approved: 'مفعل', pending: 'معلق', rejected: 'مرفوض', unregistered: 'غير مسجل بالتطبيق' };
+
+export const pickVariant = (seedStr, options) => {
+  let h = 0;
+  const s = String(seedStr || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return options[Math.abs(h) % options.length];
+};
 
 export const getTier = pts => {
   const p = Number(pts || 0);
@@ -88,63 +104,86 @@ export const eventInviteText = e =>
   `👥 *الفئة:* ${TARGET_LABELS[e.target_scope] || 'الكل'}\n` +
   `📲 سجّل حضورك عبر مسح الـ QR أو بكارنيهك الرقمي في التطبيق.`;
 
-export const buildMemberNotifications = (me, history = [], upcoming = []) => {
+export const buildMemberNotifications = (me, history = [], upcoming = [], existingDb = []) => {
   if (!me) return [];
   const name = (me.name || 'متطوعنا').trim();
   const firstName = name.split(/\s+/)[0];
   const comm = me.committee || (me.role === 'high_board' ? 'High Board' : 'الفريق');
   const td = today();
   const list = [];
+  const toCairoDate = iso => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }) : '');
+  const hasDbToday = (kind, evId) =>
+    (existingDb || []).some(n => n.kind === kind && (evId ? n.event_id === evId : toCairoDate(n.created_at) === td));
 
   const totalAbsent = history.filter(x => x.status === 'absent').length;
-  if (totalAbsent >= 3) {
+  if (totalAbsent >= 3 && !hasDbToday('warning', null)) {
     list.push({
       id: `warn3_${totalAbsent}`,
-      kind: 'danger',
-      title: `تنبيه هام يا ${firstName} — غياب ${totalAbsent} مرات`,
-      body: `تنبيه هام يا ${name} ⚠️ وصلت إلى ${totalAbsent} مرات غياب بدون عذر! برجاء الاهتمام والالتزام بالحضور في الفاعليات القادمة حتى لا تحصل على Warning Message من الـ Board وحتى لا تتعرض للفلترة من التيم.`,
+      kind: 'warning',
+      title: `⚠️ تنبيه هام يا ${firstName} — غياب ${totalAbsent} مرات`,
+      body: pickVariant(me.id + totalAbsent, [
+        `تنبيه هام يا ${name} ⚠️ وصلت في لجنة ${comm} إلى ${totalAbsent} مرات غياب بدون عذر! برجاء الاهتمام والالتزام حتى لا تحصل على Warning Message من الـ Board وحتى لا تتعرض للفلترة من التيم.`,
+        `لفت نظر أخوي يا ${firstName} 📢 تم تسجيل ${totalAbsent} غيابات بدون عذر في سجل لجنة ${comm}. نتمنى التزامك بالحضور أو تقديم عذر مسبق قبل البداية لتجنب إنذار الـ Board والفلترة.`
+      ]),
+      action_type: 'history',
+      action_tab: 'home',
+      action_label: '📊 مراجعة سجلي وحضوري',
       time: td
     });
   }
 
   for (const x of history) {
-    if (x.day === td && x.status === 'open') {
+    if (x.day === td && x.status === 'open' && !hasDbToday('reminder', x.event_id)) {
       const deadline = x.start_time
         ? addMinutesToTime(x.start_time, x.grace_minutes || 0)
         : (x.late_time ? fmtClock(x.late_time) : '');
       list.push({
         id: `rem_${x.day_id}`,
-        kind: 'info',
-        title: `تذكير بالحضور — ${x.event_name}`,
+        kind: 'reminder',
+        title: `⏰ تذكير بالحضور — ${x.event_name}`,
         body: `يا ${name}، عندك فاعلية «${x.event_name}» النهارده${x.place ? ' في ' + x.place : ''}! روح اعمل اسكان للـ QR${deadline ? ' قبل الساعة ' + deadline : ''} علشان متتأخرش ⏰`,
+        action_type: 'scan',
+        action_tab: 'home',
+        action_label: '📷 افتح مسح الـ QR الآن',
+        event_id: x.event_id,
+        day_id: x.day_id,
         time: x.day
       });
-    } else if ((x.status === 'present' || x.status === 'late') && isEventEnded(x.day, x.end_time)) {
-      let body;
-      if (comm === 'OC') {
-        body = `شكراً يا ${name} 🌟 مجهودك وتنظيمك النهارده في «${x.event_name}» كبطل من أبطال لجنة OC فرق جداً مع التيم كله!`;
-      } else if (comm === 'HR') {
-        body = `شكراً يا ${name} 💜 متابعتك وحضورك النهارده في «${x.event_name}» كركيزة أساسية في لجنة HR بيحافظ دايماً على روح وانضباط التيم!`;
-      } else if (comm === 'Media') {
-        body = `شكراً يا ${name} 📸 عدستك وإبداعك النهارده في «${x.event_name}» يا بطل لجنة Media هما اللي بيخلدوا أحلى لحظاتنا!`;
-      } else if (me.role === 'high_board' || me.role === 'head' || comm === 'High Board') {
-        body = `شكراً يا ${name} 👑 قيادتك ومتابعتك النهارده في «${x.event_name}» مصدر إلهام وقوة للفريق كله!`;
-      } else {
-        body = `شكراً يا ${name} 🌟 حضورك ومشاركتك النهارده في «${x.event_name}» أسعدتنا جداً وفرقت مع الفريق!`;
-      }
+    } else if ((x.status === 'present' || x.status === 'late') && isEventEnded(x.day, x.end_time) && !hasDbToday('thanks', x.event_id)) {
+      const body = pickVariant(me.id + x.day_id + 'thanks', [
+        `شكراً من القلب يا ${name} 🌟 حضورك وبصمتك في «${x.event_name}» مع لجنة ${comm} كان ليهم أثر جميل وكبير!`,
+        `عاش يا ${firstName} 👏 التزامك وحضورك في «${x.event_name}» بيرفع دايماً روح لجنة ${comm} وبيشجع التيم كله!`,
+        `مجهود يُحتذى به يا ${name} 💙 مشاركتك الفعالة في «${x.event_name}» كأحد أبطال ${comm} فرقت جداً معانا!`,
+        `نورتنا يا ${firstName} ✨ شكراً على طاقتك والتزامك في «${x.event_name}» — لجنة ${comm} بتكبر بيكم دايماً!`
+      ]);
       list.push({
         id: `thanks_${x.day_id}`,
-        kind: 'success',
-        title: `شكراً لحضورك «${x.event_name}»`,
+        kind: 'thanks',
+        title: `🌟 شكراً لحضورك «${x.event_name}»`,
         body,
+        action_type: x.certificate_enabled ? 'history' : 'history',
+        action_tab: 'home',
+        action_label: x.certificate_enabled ? '🎓 عرض السجل والشهادة' : '📜 عرض سجل الحضور',
+        event_id: x.event_id,
+        day_id: x.day_id,
         time: x.day
       });
-    } else if (x.status === 'absent' && isEventEnded(x.day, x.end_time)) {
+    } else if (x.status === 'absent' && isEventEnded(x.day, x.end_time) && !hasDbToday('missed', x.event_id)) {
+      const body = pickVariant(me.id + x.day_id + 'missed', [
+        `مفتقدينك جداً يا ${name} 💙 غيابك عن «${x.event_name}» كان ملحوظ — وجودك في لجنة ${comm} مهم وبنستنى مشاركتك المرة الجاية!`,
+        `يا ${firstName}، مكانك كان فاضي في «${x.event_name}»! لجنة ${comm} محتاجة دايماً طاقتك وحضورك، إن شاء الله نشوفك قريب 🌟`,
+        `طمنّنا عليك يا ${name} 💛 محضرتش «${x.event_name}» (${x.day})، ووجودك وسط فريق ${comm} بيفرق معانا كتير!`
+      ]);
       list.push({
         id: `miss_${x.day_id}`,
-        kind: 'warn',
-        title: `مفتقدينك في «${x.event_name}»`,
-        body: `مفتقدينك جداً يا ${name} 💙 لاحظنا إنك محضرتش «${x.event_name}» (${x.day}).. وجودك في لجنة ${comm} بيفرق معانا جداً، مستنيينك تشاركنا في الجاي بحماس!`,
+        kind: 'missed',
+        title: `💙 مفتقدينك في «${x.event_name}»`,
+        body,
+        action_type: 'history',
+        action_tab: 'home',
+        action_label: '📅 عرض الفاعليات القادمة',
+        event_id: x.event_id,
+        day_id: x.day_id,
         time: x.day
       });
     }
@@ -154,8 +193,13 @@ export const buildMemberNotifications = (me, history = [], upcoming = []) => {
     list.push({
       id: `up_${u.day_id}`,
       kind: 'info',
-      title: `فاعلية قادمة: ${u.event_name}`,
-      body: `يا ${firstName}، جهّز نفسك لفاعلية «${u.event_name}» يوم ${u.day}${u.start_time ? ' الساعة ' + fmtClock(u.start_time) : ''}${u.place ? ' في ' + u.place : ''} 📅`,
+      title: `📅 فاعلية قادمة: ${u.event_name}`,
+      body: `يا ${firstName}، جهّز نفسك لفاعلية «${u.event_name}» يوم ${u.day}${u.start_time ? ' الساعة ' + fmtClock(u.start_time) : ''}${u.place ? ' في ' + u.place : ''}. لو عندك ظرف يمنع حضورك، قدّم عذر الغياب قبل البداية.`,
+      action_type: 'history',
+      action_tab: 'home',
+      action_label: '📝 عرض الفاعلية / تقديم عذر',
+      event_id: u.event_id,
+      day_id: u.day_id,
       time: u.day
     });
   }
@@ -172,7 +216,7 @@ export const exportEventReportExcel = async (data, say) => {
   const cols = [
     'الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب',
     ...dayCols,
-    'الحضور', 'التأخير', 'بعذر', 'الغياب', 'الساعات', 'النقاط', 'النسبة %'
+    'الحضور', 'تأخير بعذر', 'تأخير بدون عذر (خصم)', 'بعذر غياب', 'الغياب', 'الساعات', 'النقاط', 'النسبة %'
   ];
   const aoa = [
     ['كشف حضور فاعلية شامل', ev.name],
@@ -193,14 +237,17 @@ export const exportEventReportExcel = async (data, say) => {
       ...days.map(d => {
         const cell = (m.days_map || {})[d.id];
         if (!cell) return '—';
-        let txt = ST[cell.status] || cell.status;
+        let txt = cell.status === 'late'
+          ? (cell.late_excused ? ST.late_excused : ST.late_penalty)
+          : (ST[cell.status] || cell.status);
         if (cell.scanned_at) txt += ` (دخول ${fmtTime(cell.scanned_at)})`;
         if (cell.checked_out_at) txt += ` (انصراف ${fmtTime(cell.checked_out_at)})`;
         if (cell.reason) txt += ` [${cell.reason}]`;
         return txt;
       }),
       m.present,
-      m.late,
+      Number(m.late_excused || 0),
+      Number(m.late_unexcused ?? m.late ?? 0),
       m.excused,
       m.absent,
       Number(m.hours || 0),

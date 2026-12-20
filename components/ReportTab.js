@@ -65,21 +65,25 @@ export function Report({ say, me, ask }) {
   const [viewEv, setViewEv] = useState(null);
   const [bulkMode, setBulkMode] = useState(false);
   const [selected, setSelected] = useState([]);
+  const [pendingAll, setPendingAll] = useState([]);
   const hb = me.role === 'high_board';
 
   useEffect(() => {
+    const td = today();
     sb.from('event_days').select('id,day,event_id,events(name,place,target_scope,track_checkout)')
-      .lte('day', today()).order('day', { ascending: false })
+      .order('day', { ascending: false })
       .then(({ data }) => {
         const list = (data || []).filter(
           x => hb || (x.events && (x.events.target_scope === 'ALL' || x.events.target_scope === me.committee))
         );
         setDays(list);
-        if (list[0]) setDay(list[0].id);
+        const preferred = list.find(x => x.day <= td) || list[0];
+        if (preferred) setDay(preferred.id);
       });
   }, [hb, me.committee]);
 
   const load = useCallback(() => {
+    sb.rpc('pending_day_requests').then(({ data }) => setPendingAll(data || []));
     if (day) {
       sb.rpc('day_report', { p_day: day }).then(({ data, error }) => {
         if (error) say(error.message);
@@ -139,7 +143,7 @@ export function Report({ say, me, ask }) {
         x.national_id,
         x.whatsapp || '',
         x.committee || '',
-        ST[x.status],
+        x.status === 'late' ? (x.late_excused ? ST.late_excused : ST.late_penalty) : ST[x.status],
         fmt(x.scanned_at),
         fmt(x.checked_out_at),
         Number(x.hours || 0),
@@ -163,6 +167,51 @@ export function Report({ say, me, ask }) {
     load();
   };
 
+  const handleLateStatus = (r, excusedFlag, targetDay = day, evId = d?.event_id) => {
+    if (excusedFlag) {
+      ask({
+        type: 'prompt',
+        title: `تسجيل تأخير بعذر — ${r.name}`,
+        defaultValue: r.late_reason || '',
+        placeholder: 'اكتب سبب التأخير المقبول…',
+        confirmText: 'اعتماد عذر التأخير',
+        onConfirm: async reason => {
+          const { error } = await sb.rpc('set_late_excuse', {
+            p_day: targetDay,
+            p_member: r.member_id,
+            p_excused: true,
+            p_reason: reason
+          });
+          if (error) return say(error.message);
+          triggerPush(sb, 'late_approved', evId, r.member_id);
+          say(`تم اعتماد عذر تأخير ${r.name} وإرسال إشعار له ✅`);
+          load();
+        }
+      });
+      return;
+    }
+
+    ask({
+      type: 'confirm',
+      danger: true,
+      title: `تسجيل تأخير بدون عذر لـ ${r.name}؟`,
+      body: 'سيتم خصم 3 نقاط وتقليل نسبة تقييم اليوم، وإرسال تنبيه بالخصم للعضو.',
+      confirmText: 'تسجيل بالخصم',
+      onConfirm: async () => {
+        const { error } = await sb.rpc('set_late_excuse', {
+          p_day: targetDay,
+          p_member: r.member_id,
+          p_excused: false,
+          p_reason: null
+        });
+        if (error) return say(error.message);
+        triggerPush(sb, 'late_penalty', evId, r.member_id);
+        say(`تم تسجيل تأخير بدون عذر وخصم النقاط لـ ${r.name}`);
+        load();
+      }
+    });
+  };
+
   const excuse = r => {
     ask({
       type: 'prompt',
@@ -178,19 +227,19 @@ export function Report({ say, me, ask }) {
     });
   };
 
-  const reviewExcuse = async (r, approve) => {
-    const { error } = await sb.rpc('review_excuse_request', { p_day: day, p_member: r.member_id, p_approve: approve });
+  const reviewExcuse = async (r, approve, targetDay = day, evId = d?.event_id) => {
+    const { error } = await sb.rpc('review_excuse_request', { p_day: targetDay, p_member: r.member_id, p_approve: approve });
     if (error) return say(error.message);
-    if (approve) triggerPush(sb, 'user_approved', null, r.member_id);
-    say(approve ? 'تم اعتماد العذر ✅' : 'تم رفض طلب العذر');
+    triggerPush(sb, approve ? 'excuse_approved' : 'excuse_rejected', evId, r.member_id);
+    say(approve ? 'تم اعتماد العذر وإرسال رسالة القبول للعضو ✅' : 'تم رفض العذر وإبلاغ العضو ❌');
     load();
   };
 
-  const reviewLate = async (r, approve) => {
-    const { error } = await sb.rpc('review_late_request', { p_day: day, p_member: r.member_id, p_approve: approve });
+  const reviewLate = async (r, approve, targetDay = day, evId = d?.event_id) => {
+    const { error } = await sb.rpc('review_late_request', { p_day: targetDay, p_member: r.member_id, p_approve: approve });
     if (error) return say(error.message);
-    if (approve) triggerPush(sb, 'user_approved', null, r.member_id);
-    say(approve ? `تمت الموافقة وتسجيل حضور ${r.name} متأخر بعذر ✅` : 'تم رفض طلب الدخول المتأخر');
+    triggerPush(sb, approve ? 'late_approved' : 'late_rejected', evId, r.member_id);
+    say(approve ? `تمت الموافقة وتسجيل حضور ${r.name} متأخر بعذر ✅` : 'تم رفض طلب الدخول المتأخر وإبلاغ العضو');
     load();
   };
 
@@ -224,7 +273,7 @@ export function Report({ say, me, ask }) {
         <select value={day} onChange={e => setDay(e.target.value)}>
           {days.map(x => (
             <option key={x.id} value={x.id}>
-              {x.events.name} — {x.day} ({TARGET_LABELS[x.events.target_scope] || 'الكل'})
+              {x.events.name} — {x.day}{x.day > today() ? ' (قادم)' : ''} ({TARGET_LABELS[x.events.target_scope] || 'الكل'})
             </option>
           ))}
         </select>
@@ -297,7 +346,41 @@ export function Report({ say, me, ask }) {
         <div><b>{n('absent')}</b>غائب</div>
       </div>
 
-      {pendingLate.length > 0 && (
+      {pendingAll.length > 0 && (
+        <div className="card warn">
+          <b className="gap"><Icon name="bell" /> طلبات أعذار وتأخير معلقة ({pendingAll.length})</b>
+          {pendingAll.map(pr => (
+            <div className="row" key={`${pr.req_kind}_${pr.day_id}_${pr.member_id}`}>
+              <MemberLine
+                m={pr}
+                extra={`${pr.req_kind === 'excuse' ? '📩 اعتذار مسبق' : '⏰ تأخير بعد ساعة'} • ${pr.event_name} (${pr.day}) • السبب: ${pr.reason}`}
+              />
+              <div className="gap">
+                <button
+                  type="button"
+                  className="btn sm green"
+                  onClick={() => pr.req_kind === 'excuse'
+                    ? reviewExcuse(pr, true, pr.day_id, pr.event_id)
+                    : reviewLate(pr, true, pr.day_id, pr.event_id)}
+                >
+                  قبول ✅
+                </button>
+                <button
+                  type="button"
+                  className="btn sm red"
+                  onClick={() => pr.req_kind === 'excuse'
+                    ? reviewExcuse(pr, false, pr.day_id, pr.event_id)
+                    : reviewLate(pr, false, pr.day_id, pr.event_id)}
+                >
+                  رفض ❌
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {pendingLate.length > 0 && pendingAll.length === 0 && (
         <div className="card warn">
           <b className="gap"><Icon name="bell" /> طلبات فتح التسجيل بعد مرور ساعة ({pendingLate.length})</b>
           {pendingLate.map(r => (
@@ -312,7 +395,7 @@ export function Report({ say, me, ask }) {
         </div>
       )}
 
-      {pendingExcuses.length > 0 && (
+      {pendingExcuses.length > 0 && pendingAll.length === 0 && (
         <div className="card warn">
           <b className="gap"><Icon name="bell" /> طلبات اعتذار معلقة لهذا اليوم ({pendingExcuses.length})</b>
           {pendingExcuses.map(r => (
@@ -369,13 +452,22 @@ export function Report({ say, me, ask }) {
               }
             />
             <div className="gap">
-              <Tag s={r.status} />
+              <Tag
+                s={r.status === 'late' ? (r.late_excused ? 'excused' : 'late') : r.status}
+                text={r.status === 'late' ? (r.late_excused ? 'متأخر بعذر' : 'متأخر بدون عذر (خصم)') : undefined}
+              />
               {!bulkMode && r.status === 'absent' && r.member_id && (
                 <>
                   <button className="btn sm green" onClick={() => manual(r, 'present')}>حاضر يدوي</button>
-                  <button className="btn sm ghost" onClick={() => manual(r, 'late')}>متأخر</button>
-                  <button className="btn sm ghost" onClick={() => excuse(r)}>بعذر</button>
+                  <button className="btn sm ghost" onClick={() => handleLateStatus(r, true)}>متأخر بعذر</button>
+                  <button className="btn sm red" onClick={() => handleLateStatus(r, false)}>متأخر (خصم)</button>
+                  <button className="btn sm ghost" onClick={() => excuse(r)}>بعذر غياب</button>
                 </>
+              )}
+              {!bulkMode && r.status === 'late' && r.member_id && (
+                r.late_excused
+                  ? <button className="btn sm red" onClick={() => handleLateStatus(r, false)}>إزالة العذر (خصم)</button>
+                  : <button className="btn sm ghost" onClick={() => handleLateStatus(r, true)}>تسجيل عذر تأخير</button>
               )}
               {!bulkMode && (r.status === 'present' || r.status === 'late') && d.events.track_checkout && !r.checked_out_at && r.member_id && (
                 <button className="btn sm purple" onClick={() => manual(r, 'checkout')}>انصراف يدوي</button>

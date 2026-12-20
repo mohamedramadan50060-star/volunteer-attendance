@@ -1,15 +1,19 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { TARGET_LABELS, addMinutesToTime, fmtClock, fmtTime, getDeviceId, getTier, today, triggerPush } from './utils';
+import { TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmtClock, fmtTime, getDeviceId, getTier, today, triggerPush } from './utils';
 import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 
-export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, dataLoadedAt }) {
+export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, dataLoadedAt, autoScanTick }) {
   const [h, setH] = useState(cachedHist || []);
   const [up, setUp] = useState(cachedUp || []);
   const [scan, setScan] = useState(false);
   const [cert, setCert] = useState(null);
+
+  useEffect(() => {
+    if (autoScanTick > 0 && !isOffline) setScan(true);
+  }, [autoScanTick, isOffline]);
 
   useEffect(() => {
     if (Array.isArray(cachedHist)) setH(cachedHist);
@@ -162,8 +166,19 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
                   {x.place ? ' • 📍 ' + x.place : ''}
                   {x.start_time ? ` • 🕒 ${fmtClock(x.start_time)}${x.end_time ? ' - ' + fmtClock(x.end_time) : ''} (سماح ${x.grace_minutes || 0} د)` : ''}
                 </small>
+                {x.excuse_reason && <small style={{ display: 'block' }}>سبب الاعتذار: {x.excuse_reason}</small>}
               </div>
-              <Tag s="comm" text="قادم" />
+              <div className="gap">
+                {x.excuse_status === 'approved' && <Tag s="excused" text="تم قبول العذر ✅" />}
+                {x.excuse_status === 'pending' && <Tag s="late" text="عذر قيد المراجعة" />}
+                {x.excuse_status === 'rejected' && <Tag s="absent" text="العذر مرفوض" />}
+                {(!x.excuse_status || x.excuse_status === 'rejected') && (
+                  <button className="btn sm ghost" onClick={() => requestExcuse({ ...x, event_name: x.event_name })}>
+                    📝 تقديم عذر قبل البداية
+                  </button>
+                )}
+                {!x.excuse_status && <Tag s="comm" text="قادم" />}
+              </div>
             </div>
           ))}
         </div>
@@ -195,7 +210,10 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
               {x.late_reason && <small>سبب التأخير المعتمد: {x.late_reason}</small>}
             </div>
             <div className="gap">
-              <Tag s={x.status} />
+              <Tag
+                s={x.status === 'late' ? (x.late_excused ? 'excused' : 'late') : x.status}
+                text={x.status === 'late' ? (x.late_excused ? 'متأخر بعذر' : 'متأخر بدون عذر (خصم 3ن)') : undefined}
+              />
               {x.certificate_enabled && (x.status === 'present' || x.status === 'late') && (
                 <button className="btn sm gold-btn" onClick={() => setCert(x)}>
                   <Icon name="cert" size={14} /> شهادة
@@ -204,7 +222,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
               {x.late_request_status === 'pending' && <Tag s="late" text="طلب دخول متأخر معلق" />}
               {x.excuse_status === 'pending' && <Tag s="late" text="عذر قيد المراجعة" />}
               {x.excuse_status === 'rejected' && <Tag s="absent" text="العذر مرفوض" />}
-              {(x.status === 'open' || x.status === 'absent') && x.excuse_status !== 'pending' && (
+              {x.status === 'open' && (!x.start_time || cairoTimeNow() < String(x.start_time)) && x.excuse_status !== 'pending' && (
                 <button className="btn sm ghost" onClick={() => requestExcuse(x)}>تقديم عذر</button>
               )}
             </div>

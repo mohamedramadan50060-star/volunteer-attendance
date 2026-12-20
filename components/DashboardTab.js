@@ -60,7 +60,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
 
   const exportSeason = async () => {
     const rangeLabel = `${from || 'البداية'} إلى ${to || today()}`;
-    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'ساعات التطوع', 'النقاط', 'الوسام', 'نسبة الالتزام %'];
+    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'تأخير بعذر', 'تأخير بدون عذر (خصم)', 'الأعذار', 'الغياب', 'ساعات التطوع', 'النقاط', 'الوسام', 'نسبة الالتزام %'];
     const aoa = [
       ['تقرير تقييم الالتزام الشامل', hb ? 'كل الفريق' : `لجنة ${me.committee || ''}`],
       ['الفترة الزمنية', rangeLabel],
@@ -71,8 +71,9 @@ export function Dashboard({ say, me, onGoAdmin }) {
         const t = getTier(m.points);
         return [
           m.name, m.national_id, m.committee, m.faculty || '', m.year || '', m.whatsapp || '',
-          ACC_ST[m.account_status] || m.account_status, Number(m.present || 0), Number(m.late || 0),
-          Number(m.excused || 0), Number(m.absent || 0), Number(m.hours || 0), Number(m.points || 0), t.label, `${m.rate}%`
+          ACC_ST[m.account_status] || m.account_status, Number(m.present || 0), Number(m.late_excused || 0),
+          Number(m.late_unexcused ?? m.late ?? 0), Number(m.excused || 0), Number(m.absent || 0),
+          Number(m.hours || 0), Number(m.points || 0), t.label, `${m.rate}%`
         ];
       })
     ];
@@ -99,7 +100,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
   const pushAllWarnings = async () => {
     const res = await triggerPush(sb, 'warn_3_absences');
     if (!res || res.error) return say(res?.error || 'تعذر إرسال التنبيهات');
-    say(`تم إرسال تنبيه الغياب إلى ${res.sent || 0} جهاز 🔔`);
+    say(`تم إرسال رسائل التحذير لجميع المتغيبين 3+ مرات (+ ${res.sent || 0} إشعار Push) 🔔`);
   };
 
   return (
@@ -308,7 +309,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
           const t = getTier(m.points);
           return (
             <div className="row" key={m.national_id}>
-              <MemberLine m={m} extra={`${m.present} حضر • ${m.late} تأخير • ${m.excused} بعذر • ${m.absent} غياب${Number(m.hours) > 0 ? ' • ' + m.hours + ' س' : ''}`} />
+              <MemberLine m={m} extra={`${m.present} حضر • ${Number(m.late_excused || 0)} تأخير بعذر • ${Number(m.late_unexcused ?? m.late ?? 0)} تأخير بخصم • ${m.excused} بعذر • ${m.absent} غياب${Number(m.hours) > 0 ? ' • ' + m.hours + ' س' : ''}`} />
               <div className="gap">
                 <span className={'tag ' + t.cls}>{t.icon} {m.points || 0} ن</span>
                 <Tag s={m.account_status === 'approved' ? 'present' : m.account_status === 'pending' ? 'late' : 'absent'} text={ACC_ST[m.account_status] || m.account_status} />

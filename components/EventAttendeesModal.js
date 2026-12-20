@@ -102,8 +102,8 @@ export function EventAttendeesModal({ eventId, me, say, onClose }) {
                         const cell = (m.days_map || {})[d.id];
                         if (!cell) return null;
                         return (
-                          <span key={d.id} className={'tag ' + cell.status}>
-                            {d.day}: {ST[cell.status] || cell.status}
+                          <span key={d.id} className={'tag ' + (cell.status === 'late' && cell.late_excused ? 'excused' : cell.status)}>
+                            {d.day}: {cell.status === 'late' ? (cell.late_excused ? 'متأخر بعذر' : 'متأخر بخصم') : (ST[cell.status] || cell.status)}
                             {cell.scanned_at ? ` • دخول ${fmtTime(cell.scanned_at)}` : ''}
                             {cell.checked_out_at ? ` • انصراف ${fmtTime(cell.checked_out_at)}` : ''}
                             {Number(cell.hours) > 0 ? ` (${cell.hours} س)` : ''}

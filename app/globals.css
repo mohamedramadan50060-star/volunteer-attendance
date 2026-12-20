@@ -67,12 +67,24 @@ header {
 .notif-card {
   padding: 11px 12px; border-radius: 13px; margin: 8px 0; border: 1px solid var(--line); background: #fff;
 }
+.notif-card.clickable {
+  display: block; width: 100%; text-align: right; font: inherit; cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.notif-card.clickable:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(10, 47, 92, 0.08); }
 .notif-card.unread { border-right: 4px solid var(--blue); }
-.notif-card.success { background: #f2fbf5; border-color: #bfe8cd; }
-.notif-card.warn { background: #fff9eb; border-color: #f0c96d; }
-.notif-card.danger { background: #fff4f3; border-color: #f3b8b4; }
-.notif-card.info { background: #f3f8fe; border-color: #c7def8; }
+.unread-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #b3261e; flex-shrink: 0;
+}
+.notif-card.success, .notif-detail.success { background: #f2fbf5; border-color: #bfe8cd; }
+.notif-card.warn, .notif-detail.warn { background: #fff9eb; border-color: #f0c96d; }
+.notif-card.danger, .notif-detail.danger { background: #fff4f3; border-color: #f3b8b4; }
+.notif-card.info, .notif-detail.info { background: #f3f8fe; border-color: #c7def8; }
 .notif-card p { margin: 5px 0 0; color: #243b57; font-size: 0.86rem; line-height: 1.5; }
+.notif-detail {
+  padding: 14px; border-radius: 14px; margin-top: 8px; border: 1px solid var(--line); background: #fff;
+}
+.notif-action-btn { width: auto; flex: 1; }
 
 main { max-width: 780px; margin: 0 auto; padding: 12px; }
 

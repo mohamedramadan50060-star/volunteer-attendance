@@ -3,7 +3,7 @@ Next.js + Supabase + Vercel
 
 1. **Supabase:**
    - لمشروع جديد: SQL Editor ← شغّل `supabase/schema.sql` كله.
-   - لترقية قاعدة بيانات موجودة بدون مسح بيانات: SQL Editor ← شغّل `supabase/migration_v5.sql` (أو الملفات بالترتيب).
+   - لترقية قاعدة بيانات موجودة بدون مسح بيانات: SQL Editor ← شغّل `supabase/migration_v6.sql` (أو الملفات بالترتيب).
    - Authentication ← Providers ← Email ← اطفئ **Confirm email**.
    - Project Settings ← API ← انسخ `URL` و `anon / publishable key`.
    - لـ Web Push الحقيقي: أضف `NEXT_PUBLIC_VAPID_PUBLIC_KEY` و `VAPID_PRIVATE_KEY` و `VAPID_SUBJECT` في `.env.local` وبيئة Vercel.

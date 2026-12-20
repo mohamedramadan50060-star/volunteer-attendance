@@ -24,6 +24,7 @@ export default function App() {
   const [alerts, setAlerts] = useState(0);
   const [histData, setHistData] = useState([]);
   const [upData, setUpData] = useState([]);
+  const [dbNotifs, setDbNotifs] = useState([]);
   const [tick, setTick] = useState(0);
   const [tab, setTab] = useState('home');
   const [msg, setMsg] = useState('');
@@ -31,6 +32,7 @@ export default function App() {
   const [showCard, setShowCard] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [initialNotifId, setInitialNotifId] = useState(null);
   const [readIds, setReadIds] = useState([]);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
@@ -38,6 +40,7 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
   const [dataLoadedAt, setDataLoadedAt] = useState(0);
+  const [autoScanTick, setAutoScanTick] = useState(0);
   const swRegRef = useRef(null);
 
   const say = useCallback(m => {
@@ -94,6 +97,30 @@ export default function App() {
       }).catch(() => {});
     }
 
+    const checkUrlNotif = () => {
+      try {
+        const nid = new URLSearchParams(window.location.search).get('notif');
+        if (nid) {
+          setInitialNotifId(nid);
+          setNotifOpen(true);
+          window.history.replaceState({}, '', '/');
+        }
+      } catch {}
+    };
+    checkUrlNotif();
+
+    const onSwMsg = ev => {
+      if (ev?.data?.type === 'OPEN_NOTIF' && ev.data.url) {
+        try {
+          const u = new URL(ev.data.url, window.location.origin);
+          const nid = u.searchParams.get('notif');
+          if (nid) setInitialNotifId(nid);
+          setNotifOpen(true);
+        } catch {}
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', onSwMsg);
+
     const onPrompt = e => { e.preventDefault(); setInstallPrompt(e); };
     const onInstalled = () => { setIsInstalled(true); setInstallPrompt(null); say('تم تثبيت التطبيق بنجاح ✅'); };
     const onOn = () => setIsOffline(false);
@@ -104,11 +131,29 @@ export default function App() {
     window.addEventListener('offline', onOff);
 
     const timer = setInterval(() => setTick(t => t + 1), 60000);
+    let lastNotifSync = 0;
+    const refreshNotifs = () => {
+      if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastNotifSync < 20000) return;
+      lastNotifSync = now;
+      sb.auth.getSession().then(({ data }) => {
+        if (!data?.session) return;
+        sb.rpc('my_notifications').then(({ data: rows }) => {
+          if (rows) setDbNotifs(rows.map(x => ({ ...x, fromDb: true })));
+        });
+      });
+    };
+    window.addEventListener('focus', refreshNotifs);
+    document.addEventListener('visibilitychange', refreshNotifs);
     return () => {
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
       window.removeEventListener('online', onOn);
       window.removeEventListener('offline', onOff);
+      window.removeEventListener('focus', refreshNotifs);
+      document.removeEventListener('visibilitychange', refreshNotifs);
+      navigator.serviceWorker?.removeEventListener('message', onSwMsg);
       clearInterval(timer);
     };
   }, [say]);
@@ -184,6 +229,7 @@ export default function App() {
         setMe(c.me);
         setHistData(c.histData || []);
         setUpData(c.upData || []);
+        setDbNotifs(c.dbNotifs || []);
         setS({ user: { id: c.me.id } });
         return true;
       }
@@ -194,7 +240,7 @@ export default function App() {
   const load = useCallback(async ss => {
     if (!ss) {
       if (typeof navigator !== 'undefined' && !navigator.onLine && restoreOfflineCache()) return;
-      setMe(null); setReq(null); setAlerts(0); setHistData([]); setUpData([]);
+      setMe(null); setReq(null); setAlerts(0); setHistData([]); setUpData([]); setDbNotifs([]);
       return;
     }
     try {
@@ -206,14 +252,20 @@ export default function App() {
         loadAlerts(data.role);
         syncPushSubscription();
         if (data.status === 'approved') {
-          const [{ data: h }, { data: u }] = await Promise.all([sb.rpc('my_history'), sb.rpc('my_upcoming')]);
+          const [{ data: h }, { data: u }, { data: n }] = await Promise.all([
+            sb.rpc('my_history'),
+            sb.rpc('my_upcoming'),
+            sb.rpc('my_notifications')
+          ]);
           const hList = h || [];
           const uList = u || [];
+          const nList = (n || []).map(x => ({ ...x, fromDb: true }));
           setHistData(hList);
           setUpData(uList);
+          setDbNotifs(nList);
           setDataLoadedAt(Date.now());
           try {
-            localStorage.setItem('va_offline_cache', JSON.stringify({ me: data, histData: hList, upData: uList, at: Date.now() }));
+            localStorage.setItem('va_offline_cache', JSON.stringify({ me: data, histData: hList, upData: uList, dbNotifs: nList, at: Date.now() }));
           } catch {}
         }
       } else {
@@ -248,12 +300,13 @@ export default function App() {
   };
 
   const approved = !!(me && me.status === 'approved');
-  const notifications = useMemo(
-    () => (approved ? buildMemberNotifications(me, histData, upData) : []),
-    [approved, me, histData, upData, tick]
-  );
+  const notifications = useMemo(() => {
+    if (!approved) return [];
+    const local = buildMemberNotifications(me, histData, upData, dbNotifs);
+    return [...dbNotifs, ...local];
+  }, [approved, me, histData, upData, dbNotifs, tick]);
   const unreadCount = useMemo(
-    () => notifications.filter(n => !readIds.includes(n.id)).length,
+    () => notifications.filter(n => !n.is_read && !readIds.includes(n.id)).length,
     [notifications, readIds]
   );
 
@@ -279,11 +332,49 @@ export default function App() {
     })();
   }, [approved, notifications]);
 
-  const markAllRead = () => {
+  const handleReadNotif = useCallback(n => {
+    if (!n) return;
+    if (n.fromDb) {
+      if (!n.is_read) {
+        setDbNotifs(prev => prev.map(x => (x.id === n.id ? { ...x, is_read: true } : x)));
+        sb.rpc('mark_notification_read', { p_id: n.id }).catch(() => {});
+      }
+      return;
+    }
+    setReadIds(prev => {
+      if (prev.includes(n.id)) return prev;
+      const next = [...prev, n.id].slice(-200);
+      try { localStorage.setItem('va_read_notifs', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
+
+  const markAllRead = useCallback(() => {
     const ids = Array.from(new Set([...readIds, ...notifications.map(n => n.id)]));
     setReadIds(ids);
+    setDbNotifs(prev => prev.map(x => ({ ...x, is_read: true })));
+    sb.rpc('mark_all_notifications_read').catch(() => {});
     try { localStorage.setItem('va_read_notifs', JSON.stringify(ids.slice(-200))); } catch {}
-  };
+  }, [readIds, notifications]);
+
+  const handleNotifAction = useCallback(n => {
+    if (!n) return;
+    if (n.action_type === 'card') {
+      setShowCard(true);
+      return;
+    }
+    if (n.action_type === 'scan') {
+      setTab('home');
+      setAutoScanTick(t => t + 1);
+      return;
+    }
+    const isStaff = !!(me && me.status === 'approved' && me.role !== 'member');
+    const isHb = !!(me && me.status === 'approved' && me.role === 'high_board');
+    if (n.action_tab === 'admin' && isHb) setTab('admin');
+    else if ((n.action_tab === 'dash' || n.action_tab === 'events' || n.action_tab === 'report') && isStaff) setTab(n.action_tab);
+    else if (n.action_tab === 'me') setTab('me');
+    else setTab('home');
+  }, [me]);
 
   const myStats = useMemo(() => {
     const attended = histData.filter(x => x.status === 'present' || x.status === 'late').length;
@@ -296,9 +387,9 @@ export default function App() {
     setHistData(h);
     setUpData(u);
     try {
-      if (me) localStorage.setItem('va_offline_cache', JSON.stringify({ me, histData: h, upData: u, at: Date.now() }));
+      if (me) localStorage.setItem('va_offline_cache', JSON.stringify({ me, histData: h, upData: u, dbNotifs, at: Date.now() }));
     } catch {}
-  }, [me]);
+  }, [me, dbNotifs]);
 
   const out = (
     <button className="btn ghost" onClick={signOut}>
@@ -399,6 +490,7 @@ export default function App() {
             cachedHist={histData}
             cachedUp={upData}
             dataLoadedAt={dataLoadedAt}
+            autoScanTick={autoScanTick}
           />
         )}
         {tab === 'dash' && staff && <Dashboard say={say} me={me} onGoAdmin={() => setTab('admin')} />}
@@ -437,7 +529,15 @@ export default function App() {
           <button
             type="button"
             className="icon-btn bell-btn"
-            onClick={() => setNotifOpen(true)}
+            onClick={() => {
+              setInitialNotifId(null);
+              setNotifOpen(true);
+              if (navigator.onLine) {
+                sb.rpc('my_notifications').then(({ data }) => {
+                  if (data) setDbNotifs(data.map(x => ({ ...x, fromDb: true })));
+                });
+              }
+            }}
             aria-label="الإشعارات"
           >
             <Icon name="bell" size={18} />
@@ -459,10 +559,13 @@ export default function App() {
     {showCard && approved && <IdCardModal me={me} stats={myStats} onClose={() => setShowCard(false)} />}
     <NotificationsModal
       open={notifOpen}
-      onClose={() => setNotifOpen(false)}
+      onClose={() => { setNotifOpen(false); setInitialNotifId(null); }}
       items={notifications}
       readIds={readIds}
+      onReadOne={handleReadNotif}
       onMarkAllRead={markAllRead}
+      onAction={handleNotifAction}
+      initialNotifId={initialNotifId}
     />
     <SideDrawer
       open={drawer}
