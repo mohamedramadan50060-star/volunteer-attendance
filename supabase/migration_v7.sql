@@ -225,17 +225,19 @@ declare
   v_scope text;
   v_ev_id uuid;
   v_ev_name text;
+  v_created_at timestamptz;
   v_start_ts timestamp;
   v_hours_left numeric;
   v_before_24 boolean;
+  v_short_notice boolean;
   v_clean_reason text := nullif(trim(coalesce(p_reason, '')), '');
   cairo timestamp := now() at time zone 'Africa/Cairo';
 begin
   if v_role is null then raise exception 'حسابك غير مفعل'; end if;
   if p_status not in ('going', 'late', 'absent') then raise exception 'اختيار الموقف غير صحيح'; end if;
 
-  select ed.day, e.start_time, e.target_scope, e.id, e.name
-  into v_day, v_start_time, v_scope, v_ev_id, v_ev_name
+  select ed.day, e.start_time, e.target_scope, e.id, e.name, e.created_at
+  into v_day, v_start_time, v_scope, v_ev_id, v_ev_name, v_created_at
   from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
   if not found then raise exception 'يوم الفاعلية غير موجود'; end if;
   if not member_in_event(v_role, v_comm, v_scope) then
@@ -245,6 +247,7 @@ begin
   v_start_ts := (v_day + coalesce(v_start_time, time '09:00:00'))::timestamp;
   v_hours_left := extract(epoch from (v_start_ts - cairo)) / 3600.0;
   v_before_24 := (v_hours_left >= 24.0);
+  v_short_notice := ((v_created_at at time zone 'Africa/Cairo') > (v_start_ts - interval '24 hours'));
 
   if v_hours_left <= 0 then
     raise exception 'بدأت الفاعلية بالفعل — انتهى وقت تسجيل الموقف المسبق';
@@ -254,7 +257,7 @@ begin
     if length(coalesce(v_clean_reason, '')) < 3 then
       raise exception 'اكتب سبب التأخير أو الغياب بوضوح (3 أحرف على الأقل)';
     end if;
-    if not v_before_24 then
+    if not v_before_24 and not v_short_notice then
       raise exception 'انتهى ميعاد تسجيل عذر الغياب أو التأخير (يجب التفاعل قبل بداية الفاعلية بـ 24 ساعة على الأقل حتى يُقبل منك)';
     end if;
   end if;
@@ -665,8 +668,8 @@ begin
     return;
   end if;
 
-  -- سحب Push لرسائل تم توليدها تلقائياً من process_auto_event_messages
-  if p_kind in ('event_thanks_push', 'event_missed_push', 'rsvp_24h_push') and p_event_id is not null then
+  -- سحب Push لرسائل تم توليدها تلقائياً أو عند إنشاء الفاعلية بدون تكرار في notifications
+  if p_kind in ('event_created_push', 'event_thanks_push', 'event_missed_push', 'rsvp_24h_push') and p_event_id is not null then
     return query
     select distinct on (ps.endpoint) ps.endpoint, ps.p256dh, ps.auth, n.title, n.body, '/?notif=' || n.id::text
     from notifications n
@@ -676,7 +679,7 @@ begin
       and (
         (p_kind = 'event_thanks_push' and n.kind = 'thanks')
         or (p_kind = 'event_missed_push' and n.kind = 'missed')
-        or (p_kind = 'rsvp_24h_push' and n.kind = 'reminder')
+        or (p_kind in ('event_created_push', 'rsvp_24h_push') and n.kind = 'reminder')
       );
     return;
   end if;

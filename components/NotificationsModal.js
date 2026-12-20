@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons';
 import { Portal } from './ui';
 import { fmt } from './utils';
@@ -38,15 +38,18 @@ const KIND_LABEL = {
 
 export function NotificationsModal({ open, onClose, items, readIds, onReadOne, onMarkAllRead, onAction, initialNotifId }) {
   const [selectedId, setSelectedId] = useState(null);
+  const handledInitRef = useRef('');
 
   useEffect(() => {
     if (!open) {
       setSelectedId(null);
+      handledInitRef.current = '';
       return;
     }
-    if (initialNotifId) {
+    if (initialNotifId && handledInitRef.current !== initialNotifId) {
       const target = items.find(x => x.id === initialNotifId);
       if (target) {
+        handledInitRef.current = initialNotifId;
         setSelectedId(target.id);
         onReadOne && onReadOne(target);
       }

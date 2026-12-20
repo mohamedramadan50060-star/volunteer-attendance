@@ -127,7 +127,7 @@ export function Events({ say, me, ask }) {
     });
     if (error) return say(error.message);
     say('تم إنشاء الفاعلية وإرسال التذكير للأعضاء ✅');
-    if (newId) triggerPush(sb, 'event_reminder', newId);
+    if (newId) triggerPush(sb, 'event_created_push', newId);
     setF(emptyForm(hb, me.committee));
     load();
   };
