@@ -1,7 +1,4 @@
-import { Cairo } from 'next/font/google';
 import './globals.css';
-
-const cairo = Cairo({ subsets: ['arabic', 'latin'] });
 
 export const metadata = {
   title: 'فريق المتطوعين | الحضور',
@@ -21,7 +18,12 @@ export const viewport = {
 export default function Layout({ children }) {
   return (
     <html lang="ar" dir="rtl">
-      <body className={cairo.className}>{children}</body>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" />
+      </head>
+      <body>{children}</body>
     </html>
   );
 }

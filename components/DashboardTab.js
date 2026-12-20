@@ -1,10 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
-import * as XLSX from 'xlsx';
 import { sb } from '../lib/supabase';
 import {
   ACC_ST, TARGET_LABELS, daysAgo, exportEventReportExcel,
-  getTier, monthStart, today, waLink, waWarningText
+  getTier, monthStart, today, triggerPush, waLink, waWarningText
 } from './utils';
+import { exportXlsx } from './excel';
 import { MemberLine, Ring, Tag } from './ui';
 import { Icon } from './Icons';
 import { EventAttendeesModal } from './EventAttendeesModal';
@@ -58,7 +58,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
 
   if (flt === 'absent_top') members.sort((a, b) => b.absent - a.absent);
 
-  const exportSeason = () => {
+  const exportSeason = async () => {
     const rangeLabel = `${from || 'البداية'} إلى ${to || today()}`;
     const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'ساعات التطوع', 'النقاط', 'الوسام', 'نسبة الالتزام %'];
     const aoa = [
@@ -71,22 +71,19 @@ export function Dashboard({ say, me, onGoAdmin }) {
         const t = getTier(m.points);
         return [
           m.name, m.national_id, m.committee, m.faculty || '', m.year || '', m.whatsapp || '',
-          ACC_ST[m.account_status] || m.account_status, m.present, m.late, m.excused, m.absent,
-          m.hours, m.points || 0, t.label, `${m.rate}%`
+          ACC_ST[m.account_status] || m.account_status, Number(m.present || 0), Number(m.late || 0),
+          Number(m.excused || 0), Number(m.absent || 0), Number(m.hours || 0), Number(m.points || 0), t.label, `${m.rate}%`
         ];
       })
     ];
-    const wb = XLSX.utils.book_new();
-    wb.Workbook = { Views: [{ RTL: true }] };
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'التقييم الشامل');
-    XLSX.writeFile(wb, `التقييم-الشامل-${hb ? 'ALL' : me.committee}-${from || 'all'}-${to || today()}.xlsx`);
+    await exportXlsx(`التقييم-الشامل-${hb ? 'ALL' : me.committee}-${from || 'all'}-${to || today()}.xlsx`, 'التقييم الشامل', aoa);
     say('تم تصدير ملف التقييم الشامل ✅');
   };
 
   const downloadEventSheet = async evId => {
     const { data, error } = await sb.rpc('event_report', { p_event: evId });
     if (error) return say(error.message);
-    exportEventReportExcel(data, say);
+    await exportEventReportExcel(data, say);
   };
 
   const copyWarning = async m => {
@@ -97,6 +94,12 @@ export function Dashboard({ say, me, onGoAdmin }) {
     } catch {
       say(txt);
     }
+  };
+
+  const pushAllWarnings = async () => {
+    const res = await triggerPush(sb, 'warn_3_absences');
+    if (!res || res.error) return say(res?.error || 'تعذر إرسال التنبيهات');
+    say(`تم إرسال تنبيه الغياب إلى ${res.sent || 0} جهاز 🔔`);
   };
 
   return (
@@ -171,9 +174,14 @@ export function Dashboard({ say, me, onGoAdmin }) {
 
       {hrAlerts.length > 0 && (
         <div className="card danger-soft">
-          <b className="gap" style={{ color: '#9e1c15' }}>
-            <Icon name="alert" /> تنبيهات الغياب — أعضاء تعدّوا 3 غيابات ({hrAlerts.length})
-          </b>
+          <div className="row" style={{ paddingTop: 0 }}>
+            <b className="gap" style={{ color: '#9e1c15' }}>
+              <Icon name="alert" /> تنبيهات الغياب — أعضاء تعدّوا 3 غيابات ({hrAlerts.length})
+            </b>
+            <button type="button" className="btn sm red" onClick={pushAllWarnings}>
+              🔔 إشعار تحذير للكل
+            </button>
+          </div>
           {hrAlerts.map(m => {
             const warnHref = waLink(m.whatsapp, waWarningText(m));
             return (
@@ -183,7 +191,7 @@ export function Dashboard({ say, me, onGoAdmin }) {
                   <Tag s="absent" text={`${m.absent} غياب`} />
                   {warnHref ? (
                     <a className="btn sm red" href={warnHref} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                      <Icon name="wa" size={14} /> إرسال إنذار
+                      <Icon name="wa" size={14} /> إنذار واتساب
                     </a>
                   ) : (
                     <button className="btn sm ghost" onClick={() => copyWarning(m)}>نسخ الإنذار</button>

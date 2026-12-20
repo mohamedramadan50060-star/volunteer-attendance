@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
-import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmtClock, today } from './utils';
+import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmtClock, today, triggerPush } from './utils';
 import { Icon } from './Icons';
 import { Portal } from './ui';
 import { EventAttendeesModal } from './EventAttendeesModal';
@@ -49,20 +49,23 @@ function QR({ day, kind, title, onClose, say }) {
   );
 }
 
+const emptyForm = (hb, comm) => ({
+  name: '',
+  place: '',
+  start: today(),
+  end: today(),
+  startTime: '',
+  endTime: '',
+  grace: 15,
+  target: hb ? 'ALL' : (comm || 'ALL'),
+  checkout: false,
+  cert: false
+});
+
 export function Events({ say, me, ask }) {
   const hb = me.role === 'high_board';
-  const [f, setF] = useState({
-    name: '',
-    place: '',
-    start: today(),
-    end: today(),
-    startTime: '',
-    endTime: '',
-    grace: 15,
-    target: hb ? 'ALL' : (me.committee || 'ALL'),
-    checkout: false,
-    cert: false
-  });
+  const [f, setF] = useState(() => emptyForm(hb, me.committee));
+  const [editingId, setEditingId] = useState(null);
   const [ev, setEv] = useState([]);
   const [qr, setQr] = useState(null);
   const [viewEv, setViewEv] = useState(null);
@@ -76,10 +79,33 @@ export function Events({ say, me, ask }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const create = async e => {
+  const submit = async e => {
     e.preventDefault();
     if (!f.name.trim()) return say('اكتب اسم الفاعلية');
-    const { error } = await sb.rpc('create_event', {
+
+    if (editingId) {
+      const { error } = await sb.rpc('update_event', {
+        p_id: editingId,
+        p_name: f.name.trim(),
+        p_place: f.place.trim(),
+        p_start: f.start,
+        p_end: f.end,
+        p_start_time: f.startTime || null,
+        p_end_time: f.endTime || null,
+        p_grace: Number(f.grace),
+        p_target: hb ? f.target : (me.committee || 'ALL'),
+        p_checkout: f.checkout,
+        p_cert: hb ? f.cert : false
+      });
+      if (error) return say(error.message);
+      say('تم تعديل الفاعلية بنجاح ✅');
+      setEditingId(null);
+      setF(emptyForm(hb, me.committee));
+      load();
+      return;
+    }
+
+    const { data: newId, error } = await sb.rpc('create_event', {
       p_name: f.name.trim(),
       p_place: f.place.trim(),
       p_start: f.start,
@@ -92,9 +118,27 @@ export function Events({ say, me, ask }) {
       p_cert: hb ? f.cert : false
     });
     if (error) return say(error.message);
-    say('تم إنشاء الفاعلية ✅');
-    setF(prev => ({ ...prev, name: '', place: '' }));
+    say('تم إنشاء الفاعلية وإرسال التذكير للأعضاء ✅');
+    if (newId) triggerPush(sb, 'event_reminder', newId);
+    setF(emptyForm(hb, me.committee));
     load();
+  };
+
+  const startEdit = e => {
+    setEditingId(e.id);
+    setF({
+      name: e.name || '',
+      place: e.place || '',
+      start: e.start_date,
+      end: e.end_date,
+      startTime: e.start_time ? String(e.start_time).slice(0, 5) : '',
+      endTime: e.end_time ? String(e.end_time).slice(0, 5) : '',
+      grace: e.grace_minutes ?? 15,
+      target: e.target_scope || 'ALL',
+      checkout: !!e.track_checkout,
+      cert: !!e.certificate_enabled
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const toggleDayCert = async d => {
@@ -103,6 +147,12 @@ export function Events({ say, me, ask }) {
     if (error) return say(error.message);
     say(next ? `تم تفعيل الشهادة ليوم ${d.day} 🎓` : `تم إيقاف الشهادة ليوم ${d.day}`);
     load();
+  };
+
+  const sendEventPush = async (evObj, kind, label) => {
+    const res = await triggerPush(sb, kind, evObj.id);
+    if (!res || res.error) return say(res?.error || 'تعذر إرسال الإشعارات');
+    say(`تم إرسال ${label} إلى ${res.sent || 0} جهاز 🔔`);
   };
 
   const copyInvite = async e => {
@@ -118,7 +168,7 @@ export function Events({ say, me, ask }) {
   const downloadEventSheet = async e => {
     const { data, error } = await sb.rpc('event_report', { p_event: e.id });
     if (error) return say(error.message);
-    exportEventReportExcel(data, say);
+    await exportEventReportExcel(data, say);
   };
 
   const del = e => {
@@ -129,9 +179,13 @@ export function Events({ say, me, ask }) {
       body: 'سيتم حذف الفاعلية وكل أيامها وسجلات الحضور الخاصة بها نهائياً.',
       confirmText: 'حذف نهائي',
       onConfirm: async () => {
-        const { error } = await sb.from('events').delete().eq('id', e.id);
+        const { error } = await sb.rpc('delete_event', { p_id: e.id });
         if (error) return say(error.message);
         say('تم حذف الفاعلية');
+        if (editingId === e.id) {
+          setEditingId(null);
+          setF(emptyForm(hb, me.committee));
+        }
         load();
       }
     });
@@ -142,9 +196,22 @@ export function Events({ say, me, ask }) {
       {qr && <QR {...qr} say={say} onClose={() => setQr(null)} />}
       {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
 
-      <form className="card" onSubmit={create}>
-        <h3 style={{ marginTop: 0 }} className="gap"><Icon name="events" /> إنشاء فاعلية جديدة</h3>
-        <label>اسم الفاعلية</label>
+      <form className={'card ' + (editingId ? 'warn' : '')} onSubmit={submit}>
+        <div className="row" style={{ paddingTop: 0 }}>
+          <h3 style={{ margin: 0 }} className="gap">
+            <Icon name="events" /> {editingId ? '✏️ تعديل الفاعلية' : 'إنشاء فاعلية جديدة'}
+          </h3>
+          {editingId && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => { setEditingId(null); setF(emptyForm(hb, me.committee)); }}
+            >
+              إلغاء التعديل
+            </button>
+          )}
+        </div>
+        <label style={{ marginTop: 8 }}>اسم الفاعلية</label>
         <input value={f.name} onChange={set('name')} placeholder="مثال: اجتماع لجنة HR الأسبوعي" />
         <label>المكان</label>
         <input value={f.place} onChange={set('place')} placeholder="مثال: قاعة الاتحاد / أونلاين" />
@@ -201,69 +268,91 @@ export function Events({ say, me, ask }) {
             <span>🎓 تفعيل إصدار شهادة شكر وتقدير للحاضرين</span>
           </label>
         )}
-        <button type="submit" className="btn big">إنشاء الفاعلية</button>
+        <button type="submit" className="btn big">
+          {editingId ? 'حفظ التعديلات ✅' : 'إنشاء الفاعلية'}
+        </button>
       </form>
 
-      {ev.map(e => (
-        <div className="card" key={e.id}>
-          <div className="row" style={{ paddingTop: 0 }}>
-            <div>
-              <b>{e.name}</b>
-              <small>
-                {e.place || 'بدون مكان'} • {e.start_date} ← {e.end_date}
-                {e.start_time ? ` • ${fmtClock(e.start_time)}${e.end_time ? ' ← ' + fmtClock(e.end_time) : ''} (سماح ${e.grace_minutes ?? 0} د)` : (e.late_time ? ' • تأخير بعد ' + fmtClock(e.late_time) : '')}
-              </small>
-            </div>
-            <div className="gap">
-              <span className="tag comm">{TARGET_LABELS[e.target_scope] || e.target_scope || 'الكل'}</span>
-              {e.track_checkout && <span className="tag excused">بساعات تطوع</span>}
-            </div>
-          </div>
-
-          <div className="gap" style={{ marginTop: 8 }}>
-            <button type="button" className="btn sm" onClick={() => setViewEv(e.id)}>
-              👥 كشف الحضور
-            </button>
-            <button type="button" className="btn sm green" onClick={() => downloadEventSheet(e)}>
-              <Icon name="excel" size={14} /> Excel
-            </button>
-            <button type="button" className="btn sm ghost" onClick={() => copyInvite(e)}>
-              <Icon name="wa" size={14} /> دعوة واتساب
-            </button>
-            {hb && <button type="button" className="btn sm red" onClick={() => del(e)}>حذف</button>}
-          </div>
-
-          <div className="gap" style={{ marginTop: 8 }}>
-            {[...e.event_days].sort((a, b) => a.day.localeCompare(b.day)).map(d => (
-              <div key={d.id} className="gap" style={{ width: '100%', paddingTop: 6, borderTop: '1px dashed var(--tint)' }}>
-                <button
-                  className={'btn sm' + (d.day === today() ? '' : ' ghost')}
-                  onClick={() => setQr({ day: d.id, kind: 'in', title: `${e.name} — ${d.day}` })}
-                >
-                  QR دخول {d.day}
-                </button>
-                {e.track_checkout && (
-                  <button
-                    className="btn sm purple"
-                    onClick={() => setQr({ day: d.id, kind: 'out', title: `${e.name} — ${d.day}` })}
-                  >
-                    QR انصراف
-                  </button>
-                )}
-                {hb && (
-                  <button
-                    type="button"
-                    className={'btn sm ' + (d.certificate_enabled ? 'gold-btn' : 'ghost')}
-                    onClick={() => toggleDayCert(d)}
-                  >
-                    {d.certificate_enabled ? '🎓 الشهادة: مفعّلة' : '🎓 بدون شهادة'}
-                  </button>
-                )}
+      {ev.map(e => {
+        const canEdit = hb || e.target_scope === me.committee;
+        return (
+          <div className="card" key={e.id}>
+            <div className="row" style={{ paddingTop: 0 }}>
+              <div>
+                <b>{e.name}</b>
+                <small>
+                  {e.place || 'بدون مكان'} • {e.start_date} ← {e.end_date}
+                  {e.start_time ? ` • ${fmtClock(e.start_time)}${e.end_time ? ' ← ' + fmtClock(e.end_time) : ''} (سماح ${e.grace_minutes ?? 0} د)` : (e.late_time ? ' • تأخير بعد ' + fmtClock(e.late_time) : '')}
+                </small>
               </div>
-            ))}
+              <div className="gap">
+                <span className="tag comm">{TARGET_LABELS[e.target_scope] || e.target_scope || 'الكل'}</span>
+                {e.track_checkout && <span className="tag excused">بساعات تطوع</span>}
+              </div>
+            </div>
+
+            <div className="gap" style={{ marginTop: 8 }}>
+              <button type="button" className="btn sm" onClick={() => setViewEv(e.id)}>
+                👥 كشف الحضور
+              </button>
+              <button type="button" className="btn sm green" onClick={() => downloadEventSheet(e)}>
+                <Icon name="excel" size={14} /> Excel
+              </button>
+              {canEdit && (
+                <button type="button" className="btn sm ghost" onClick={() => startEdit(e)}>
+                  ✏️ تعديل
+                </button>
+              )}
+              <button type="button" className="btn sm ghost" onClick={() => copyInvite(e)}>
+                <Icon name="wa" size={14} /> دعوة واتساب
+              </button>
+              {hb && <button type="button" className="btn sm red" onClick={() => del(e)}>حذف</button>}
+            </div>
+
+            <div className="gap" style={{ marginTop: 6 }}>
+              <button type="button" className="btn sm ghost" onClick={() => sendEventPush(e, 'event_reminder', 'التذكير')}>
+                🔔 إشعار تذكير
+              </button>
+              <button type="button" className="btn sm ghost" onClick={() => sendEventPush(e, 'event_thanks', 'رسالة الشكر')}>
+                🌟 شكر الحاضرين
+              </button>
+              <button type="button" className="btn sm ghost" onClick={() => sendEventPush(e, 'event_missed', 'تشجيع الغياب')}>
+                💙 رسالة للغائبين
+              </button>
+            </div>
+
+            <div className="gap" style={{ marginTop: 8 }}>
+              {[...e.event_days].sort((a, b) => a.day.localeCompare(b.day)).map(d => (
+                <div key={d.id} className="gap" style={{ width: '100%', paddingTop: 6, borderTop: '1px dashed var(--tint)' }}>
+                  <button
+                    className={'btn sm' + (d.day === today() ? '' : ' ghost')}
+                    onClick={() => setQr({ day: d.id, kind: 'in', title: `${e.name} — ${d.day}` })}
+                  >
+                    QR دخول {d.day}
+                  </button>
+                  {e.track_checkout && (
+                    <button
+                      className="btn sm purple"
+                      onClick={() => setQr({ day: d.id, kind: 'out', title: `${e.name} — ${d.day}` })}
+                    >
+                      QR انصراف
+                    </button>
+                  )}
+                  {hb && (
+                    <button
+                      type="button"
+                      className={'btn sm ' + (d.certificate_enabled ? 'gold-btn' : 'ghost')}
+                      onClick={() => toggleDayCert(d)}
+                    >
+                      {d.certificate_enabled ? '🎓 الشهادة: مفعّلة' : '🎓 بدون شهادة'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

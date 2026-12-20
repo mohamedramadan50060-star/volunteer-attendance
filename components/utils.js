@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { exportXlsx } from './excel';
 
 export const COMMS = ['OC', 'HR', 'Media', 'High Board'];
 export const TEAM_COMMS = ['OC', 'HR', 'Media'];
@@ -163,7 +163,7 @@ export const buildMemberNotifications = (me, history = [], upcoming = []) => {
   return list;
 };
 
-export const exportEventReportExcel = (data, say) => {
+export const exportEventReportExcel = async (data, say) => {
   if (!data || !data.event) return;
   const ev = data.event;
   const days = data.days || [];
@@ -203,15 +203,12 @@ export const exportEventReportExcel = (data, say) => {
       m.late,
       m.excused,
       m.absent,
-      m.hours || 0,
-      m.points || 0,
+      Number(m.hours || 0),
+      Number(m.points || 0),
       `${m.rate || 0}%`
     ])
   ];
-  const wb = XLSX.utils.book_new();
-  wb.Workbook = { Views: [{ RTL: true }] };
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'كشف الفاعلية');
-  XLSX.writeFile(wb, `كشف-${ev.name}-${ev.start_date}.xlsx`);
+  await exportXlsx(`كشف-${ev.name}-${ev.start_date}.xlsx`, 'كشف الفاعلية', aoa);
   say && say(`تم تصدير كشف "${ev.name}" بنجاح ✅`);
 };
 
@@ -230,3 +227,28 @@ export const getDeviceId = () => {
     return '';
   }
 };
+
+export async function triggerPush(sb, kind, eventId = null, targetUserId = null) {
+  try {
+    const { data } = await sb.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!token) return null;
+    const res = await fetch('/api/push/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ kind, eventId, targetUserId })
+    });
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
+}

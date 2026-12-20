@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
-import * as XLSX from 'xlsx';
 import { sb } from '../lib/supabase';
-import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmt, today } from './utils';
+import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmt, today, triggerPush } from './utils';
+import { exportXlsx } from './excel';
 import { MemberLine, Portal, Tag } from './ui';
 import { Icon } from './Icons';
 import { EventAttendeesModal } from './EventAttendeesModal';
@@ -63,6 +63,8 @@ export function Report({ say, me, ask }) {
   const [c, setC] = useState('');
   const [scanCard, setScanCard] = useState(null);
   const [viewEv, setViewEv] = useState(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selected, setSelected] = useState([]);
   const hb = me.role === 'high_board';
 
   useEffect(() => {
@@ -78,7 +80,7 @@ export function Report({ say, me, ask }) {
     if (day) {
       sb.rpc('day_report', { p_day: day }).then(({ data, error }) => {
         if (error) say(error.message);
-        else setRows(data || []);
+        else { setRows(data || []); setSelected([]); }
       });
     }
   }, [day, say]);
@@ -91,7 +93,30 @@ export function Report({ say, me, ask }) {
   const pendingExcuses = view.filter(r => r.excuse_request_status === 'pending');
   const pendingLate = view.filter(r => r.late_request_status === 'pending');
 
-  const exp = (kind, com) => {
+  const toggleSelect = id => {
+    setSelected(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const selectAllAbsent = () => {
+    const ids = view.filter(r => r.status === 'absent' && r.member_id).map(r => r.member_id);
+    setSelected(ids);
+  };
+
+  const runBulk = async status => {
+    if (selected.length === 0) return say('اختر عضو واحد على الأقل');
+    const { data: count, error } = await sb.rpc('bulk_manual_attendance', {
+      p_day: day,
+      p_members: selected,
+      p_status: status
+    });
+    if (error) return say(error.message);
+    say(`تم تسجيل ${count || 0} عضو بنجاح ✅`);
+    setBulkMode(false);
+    setSelected([]);
+    load();
+  };
+
+  const exp = async (kind, com) => {
     let r = com ? rows.filter(x => x.committee === com) : rows;
     const ab = kind === 'absent';
     r = ab
@@ -106,29 +131,26 @@ export function Report({ say, me, ask }) {
       cols,
       ...r.map(x => [
         x.name,
-        x.year,
-        x.faculty,
+        x.year || '',
+        x.faculty || '',
         x.national_id,
-        x.whatsapp,
+        x.whatsapp || '',
         x.committee || '',
         ST[x.status],
         fmt(x.scanned_at),
         fmt(x.checked_out_at),
-        x.hours || 0,
+        Number(x.hours || 0),
         ...(ab ? [x.reason || ''] : [x.late_reason || ''])
       ])
     ];
-    const wb = XLSX.utils.book_new();
-    wb.Workbook = { Views: [{ RTL: true }] };
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
-    XLSX.writeFile(wb, `${d.events.name}-${d.day}-${com || 'ALL'}-${ab ? 'absent' : 'present'}.xlsx`);
+    await exportXlsx(`${d.events.name}-${d.day}-${com || 'ALL'}-${ab ? 'absent' : 'present'}.xlsx`, 'الحضور', aoa);
   };
 
   const expFullEvent = async () => {
     if (!d?.event_id) return;
     const { data, error } = await sb.rpc('event_report', { p_event: d.event_id });
     if (error) return say(error.message);
-    exportEventReportExcel(data, say);
+    await exportEventReportExcel(data, say);
   };
 
   const manual = async (r, status) => {
@@ -156,6 +178,7 @@ export function Report({ say, me, ask }) {
   const reviewExcuse = async (r, approve) => {
     const { error } = await sb.rpc('review_excuse_request', { p_day: day, p_member: r.member_id, p_approve: approve });
     if (error) return say(error.message);
+    if (approve) triggerPush(sb, 'user_approved', null, r.member_id);
     say(approve ? 'تم اعتماد العذر ✅' : 'تم رفض طلب العذر');
     load();
   };
@@ -163,6 +186,7 @@ export function Report({ say, me, ask }) {
   const reviewLate = async (r, approve) => {
     const { error } = await sb.rpc('review_late_request', { p_day: day, p_member: r.member_id, p_approve: approve });
     if (error) return say(error.message);
+    if (approve) triggerPush(sb, 'user_approved', null, r.member_id);
     say(approve ? `تمت الموافقة وتسجيل حضور ${r.name} متأخر بعذر ✅` : 'تم رفض طلب الدخول المتأخر');
     load();
   };
@@ -172,10 +196,10 @@ export function Report({ say, me, ask }) {
       type: 'confirm',
       danger: true,
       title: `مسح تسجيل حضور ${r.name}؟`,
-      body: 'سيعود العضو إلى حالة الغياب في هذا اليوم.',
+      body: 'سيعود العضو إلى حالة الغياب في هذا اليوم (وسيتم تسجيل الإجراء في السجل الرقابي).',
       confirmText: 'مسح التسجيل',
       onConfirm: async () => {
-        const { error } = await sb.from('attendance').delete().eq('day_id', day).eq('member_id', r.member_id);
+        const { error } = await sb.rpc('delete_attendance', { p_day: day, p_member: r.member_id });
         if (error) return say(error.message);
         say('تم مسح التسجيل');
         load();
@@ -216,6 +240,13 @@ export function Report({ say, me, ask }) {
           <button type="button" className="btn sm ghost" onClick={() => setViewEv(d.event_id)}>
             👥 كشف الفاعلية كامل
           </button>
+          <button
+            type="button"
+            className={'btn sm ' + (bulkMode ? 'red' : 'ghost')}
+            onClick={() => { setBulkMode(!bulkMode); setSelected([]); }}
+          >
+            {bulkMode ? '✖️ إغلاق الجماعي' : '☑️ تسجيل جماعي سريع'}
+          </button>
           {d.day === today() && (
             <>
               <button type="button" className="btn sm" onClick={() => setScanCard('in')}>
@@ -230,6 +261,31 @@ export function Report({ say, me, ask }) {
           )}
         </div>
       </div>
+
+      {bulkMode && (
+        <div className="card warn">
+          <div className="row" style={{ paddingTop: 0 }}>
+            <b>☑️ وضع التسجيل الجماعي ({selected.length} محدد)</b>
+            <div className="gap">
+              <button type="button" className="btn sm ghost" onClick={selectAllAbsent}>تحديد كل الغائبين</button>
+              <button type="button" className="btn sm ghost" onClick={() => setSelected([])}>إلغاء التحديد</button>
+            </div>
+          </div>
+          <div className="gap" style={{ marginTop: 8 }}>
+            <button type="button" className="btn sm green" onClick={() => runBulk('present')}>
+              تسجيل المحددين حاضر ✅
+            </button>
+            <button type="button" className="btn sm ghost" onClick={() => runBulk('late')}>
+              تسجيل المحددين متأخر ⏱️
+            </button>
+            {d.events.track_checkout && (
+              <button type="button" className="btn sm purple" onClick={() => runBulk('checkout')}>
+                انصراف جماعي
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="stats">
         <div><b>{n('present')}</b>حضر</div>
@@ -291,6 +347,14 @@ export function Report({ say, me, ask }) {
         <b>قائمة الأعضاء ({view.length})</b>
         {view.map(r => (
           <div className="row" key={r.national_id}>
+            {bulkMode && r.member_id && (
+              <input
+                type="checkbox"
+                checked={selected.includes(r.member_id)}
+                onChange={() => toggleSelect(r.member_id)}
+                style={{ width: 20, height: 20, margin: 0, flexShrink: 0, accentColor: 'var(--blue)' }}
+              />
+            )}
             <MemberLine
               m={r}
               extra={
@@ -303,17 +367,17 @@ export function Report({ say, me, ask }) {
             />
             <div className="gap">
               <Tag s={r.status} />
-              {r.status === 'absent' && r.member_id && (
+              {!bulkMode && r.status === 'absent' && r.member_id && (
                 <>
                   <button className="btn sm green" onClick={() => manual(r, 'present')}>حاضر يدوي</button>
                   <button className="btn sm ghost" onClick={() => manual(r, 'late')}>متأخر</button>
                   <button className="btn sm ghost" onClick={() => excuse(r)}>بعذر</button>
                 </>
               )}
-              {(r.status === 'present' || r.status === 'late') && d.events.track_checkout && !r.checked_out_at && r.member_id && (
+              {!bulkMode && (r.status === 'present' || r.status === 'late') && d.events.track_checkout && !r.checked_out_at && r.member_id && (
                 <button className="btn sm purple" onClick={() => manual(r, 'checkout')}>انصراف يدوي</button>
               )}
-              {hb && (r.status === 'present' || r.status === 'late') && (
+              {!bulkMode && hb && (r.status === 'present' || r.status === 'late') && (
                 <button className="btn sm red" onClick={() => del(r)}>مسح</button>
               )}
             </div>

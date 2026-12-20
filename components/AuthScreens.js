@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { sb } from '../lib/supabase';
-import { TEAM_COMMS, dig } from './utils';
+import { TEAM_COMMS, dig, triggerPush } from './utils';
 
 export function Auth({ say, onNeedRequest, onDone }) {
   const [m, setM] = useState('in');
@@ -104,6 +104,7 @@ export function LinkNid({ say, out, initialNid, onDone }) {
     });
     setB(false);
     if (error) return say(error.message);
+    triggerPush(sb, 'new_registration');
     say('تم إرسال طلبك للـ High Board بنجاح ✅');
     onDone();
   };

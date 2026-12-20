@@ -1,17 +1,18 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { TARGET_LABELS, addMinutesToTime, fmtClock, fmtTime, getDeviceId, getTier, today } from './utils';
+import { TARGET_LABELS, addMinutesToTime, fmtClock, fmtTime, getDeviceId, getTier, today, triggerPush } from './utils';
 import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 
-export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData }) {
-  const [h, setH] = useState([]);
+export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist }) {
+  const [h, setH] = useState(cachedHist || []);
   const [up, setUp] = useState([]);
   const [scan, setScan] = useState(false);
   const [cert, setCert] = useState(null);
 
   const load = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const [{ data: hist }, { data: upcoming }] = await Promise.all([
       sb.rpc('my_history'),
       sb.rpc('my_upcoming')
@@ -45,6 +46,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData }) {
       onConfirm: async reason => {
         const { error } = await sb.rpc('submit_excuse_request', { p_day: item.day_id, p_reason: reason });
         if (error) return say(error.message);
+        triggerPush(sb, 'new_excuse');
         say('تم إرسال طلب العذر للمراجعة ✅');
         load();
       }
@@ -61,6 +63,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData }) {
       onConfirm: async reason => {
         const { error } = await sb.rpc('submit_late_request', { p_day: dayId, p_reason: reason });
         if (error) return say(error.message);
+        triggerPush(sb, 'new_late');
         say('تم إرسال طلب الموافقة للـ Board ✅');
         load();
       }
@@ -109,11 +112,11 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData }) {
       })}
 
       <div className="gap" style={{ marginBottom: 10 }}>
-        <button className="btn big hero-scan" style={{ flex: 2, minWidth: 190 }} onClick={() => setScan(true)}>
-          <Icon name="qr" size={21} /> مسح QR حضور / انصراف
+        <button className="btn big hero-scan" style={{ flex: 2, minWidth: 190 }} disabled={isOffline} onClick={() => setScan(true)}>
+          <Icon name="qr" size={21} /> {isOffline ? 'مسح QR يحتاج إنترنت' : 'مسح QR حضور / انصراف'}
         </button>
         <button className="btn ghost big-id-btn" onClick={onOpenCard}>
-          <Icon name="card" size={20} /> كارنيهي
+          <Icon name="card" size={20} /> كارنيهي {isOffline ? '(Offline)' : ''}
         </button>
       </div>
 

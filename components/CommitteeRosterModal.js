@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import * as XLSX from 'xlsx';
 import { ACC_ST, getTier } from './utils';
+import { exportXlsx } from './excel';
 import { MemberLine, Portal, Tag } from './ui';
 import { Icon } from './Icons';
 
@@ -13,7 +13,7 @@ export function CommitteeRosterModal({ committee, members, onClose, say }) {
     (!q || (m.name || '').includes(q) || m.national_id.includes(q) || (m.faculty || '').includes(q))
   );
 
-  const exportCommittee = () => {
+  const exportCommittee = async () => {
     const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'الساعات', 'النقاط', 'النسبة %'];
     const aoa = [
       ['كشف أعضاء اللجنة', committee],
@@ -22,14 +22,11 @@ export function CommitteeRosterModal({ committee, members, onClose, say }) {
       cols,
       ...list.map(m => [
         m.name, m.national_id, m.committee, m.faculty || '', m.year || '', m.whatsapp || '',
-        ACC_ST[m.account_status] || m.account_status, m.present, m.late, m.excused, m.absent,
-        m.hours || 0, m.points || 0, `${m.rate || 0}%`
+        ACC_ST[m.account_status] || m.account_status, Number(m.present || 0), Number(m.late || 0),
+        Number(m.excused || 0), Number(m.absent || 0), Number(m.hours || 0), Number(m.points || 0), `${m.rate || 0}%`
       ])
     ];
-    const wb = XLSX.utils.book_new();
-    wb.Workbook = { Views: [{ RTL: true }] };
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), committee);
-    XLSX.writeFile(wb, `كشف-لجنة-${committee}.xlsx`);
+    await exportXlsx(`كشف-لجنة-${committee}.xlsx`, committee, aoa);
     say && say(`تم تصدير كشف لجنة ${committee} ✅`);
   };
 

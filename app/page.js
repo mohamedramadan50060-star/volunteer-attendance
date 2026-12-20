@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { sb } from '../lib/supabase';
-import { buildMemberNotifications, dig } from '../components/utils';
+import { buildMemberNotifications, dig, getDeviceId, urlBase64ToUint8Array } from '../components/utils';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/Icons';
 import { Auth, LinkNid } from '../components/AuthScreens';
@@ -36,6 +36,7 @@ export default function App() {
   const [isInstalled, setIsInstalled] = useState(false);
   const [notifState, setNotifState] = useState('default');
   const [showSplash, setShowSplash] = useState(true);
+  const [isOffline, setIsOffline] = useState(false);
   const swRegRef = useRef(null);
 
   const say = useCallback(m => {
@@ -45,10 +46,39 @@ export default function App() {
 
   const ask = useCallback(cfg => setModal(cfg), []);
 
+  const syncPushSubscription = useCallback(async () => {
+    try {
+      const vapid = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapid || typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return false;
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+      const reg = swRegRef.current || await navigator.serviceWorker.ready;
+      if (!reg || !reg.pushManager) return false;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapid)
+        });
+      }
+      const json = sub.toJSON();
+      if (json && json.endpoint && json.keys) {
+        await sb.rpc('save_push_subscription', {
+          p_endpoint: json.endpoint,
+          p_p256dh: json.keys.p256dh,
+          p_auth: json.keys.auth,
+          p_device_id: getDeviceId()
+        });
+        return true;
+      }
+    } catch {}
+    return false;
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     setIsInstalled(standalone);
+    setIsOffline(!navigator.onLine);
     if ('Notification' in window) setNotifState(Notification.permission);
     try {
       if (sessionStorage.getItem('va_splashed')) setShowSplash(false);
@@ -65,13 +95,19 @@ export default function App() {
 
     const onPrompt = e => { e.preventDefault(); setInstallPrompt(e); };
     const onInstalled = () => { setIsInstalled(true); setInstallPrompt(null); say('تم تثبيت التطبيق بنجاح ✅'); };
+    const onOn = () => setIsOffline(false);
+    const onOff = () => setIsOffline(true);
     window.addEventListener('beforeinstallprompt', onPrompt);
     window.addEventListener('appinstalled', onInstalled);
+    window.addEventListener('online', onOn);
+    window.addEventListener('offline', onOff);
 
     const timer = setInterval(() => setTick(t => t + 1), 60000);
     return () => {
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
+      window.removeEventListener('online', onOn);
+      window.removeEventListener('offline', onOff);
       clearInterval(timer);
     };
   }, [say]);
@@ -113,9 +149,10 @@ export default function App() {
     const perm = await Notification.requestPermission();
     setNotifState(perm);
     if (perm === 'granted') {
-      say('تم تفعيل الإشعارات بنجاح 🔔');
+      const synced = await syncPushSubscription();
+      say(synced ? 'تم ربط إشعارات الموبايل بنجاح 🔔' : 'تم تفعيل الإشعارات بنجاح 🔔');
       const title = 'فريق المتطوعين';
-      const opts = { body: 'تم تفعيل الإشعارات والتذكير التلقائي للفاعليات 🔔', icon: '/icon-192.png', dir: 'rtl', lang: 'ar' };
+      const opts = { body: 'ستصلك تنبيهات الفاعليات والرسائل حتى والموقع مغلق 🔔', icon: '/icon-192.png', dir: 'rtl', lang: 'ar' };
       try {
         const reg = swRegRef.current || await navigator.serviceWorker?.ready;
         if (reg && reg.showNotification) await reg.showNotification(title, opts);
@@ -137,30 +174,76 @@ export default function App() {
     setAlerts((rCount || 0) + (pCount || 0) + (eCount || 0) + (lCount || 0));
   }, []);
 
-  const load = useCallback(async ss => {
-    if (!ss) { setMe(null); setReq(null); setAlerts(0); setHistData([]); setUpData([]); return; }
-    const { data } = await sb.from('profiles').select('*').eq('id', ss.user.id).maybeSingle();
-    if (data) {
-      setMe(data);
-      setReq(null);
-      loadAlerts(data.role);
-      if (data.status === 'approved') {
-        const [{ data: h }, { data: u }] = await Promise.all([sb.rpc('my_history'), sb.rpc('my_upcoming')]);
-        setHistData(h || []);
-        setUpData(u || []);
+  const restoreOfflineCache = useCallback(() => {
+    try {
+      const raw = localStorage.getItem('va_offline_cache');
+      if (!raw) return false;
+      const c = JSON.parse(raw);
+      if (c && c.me) {
+        setMe(c.me);
+        setHistData(c.histData || []);
+        setUpData(c.upData || []);
+        setS({ user: { id: c.me.id } });
+        return true;
       }
-    } else {
-      const { data: rr } = await sb.from('registration_requests').select('*').eq('id', ss.user.id).maybeSingle();
-      setReq(rr || null);
-      setMe(false);
+    } catch {}
+    return false;
+  }, []);
+
+  const load = useCallback(async ss => {
+    if (!ss) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine && restoreOfflineCache()) return;
+      setMe(null); setReq(null); setAlerts(0); setHistData([]); setUpData([]);
+      return;
     }
-  }, [loadAlerts]);
+    try {
+      const { data, error } = await sb.from('profiles').select('*').eq('id', ss.user.id).maybeSingle();
+      if (error && !navigator.onLine && restoreOfflineCache()) return;
+      if (data) {
+        setMe(data);
+        setReq(null);
+        loadAlerts(data.role);
+        syncPushSubscription();
+        if (data.status === 'approved') {
+          const [{ data: h }, { data: u }] = await Promise.all([sb.rpc('my_history'), sb.rpc('my_upcoming')]);
+          const hList = h || [];
+          const uList = u || [];
+          setHistData(hList);
+          setUpData(uList);
+          try {
+            localStorage.setItem('va_offline_cache', JSON.stringify({ me: data, histData: hList, upData: uList, at: Date.now() }));
+          } catch {}
+        }
+      } else {
+        const { data: rr } = await sb.from('registration_requests').select('*').eq('id', ss.user.id).maybeSingle();
+        setReq(rr || null);
+        setMe(false);
+      }
+    } catch {
+      if (restoreOfflineCache()) setIsOffline(true);
+    }
+  }, [loadAlerts, restoreOfflineCache, syncPushSubscription]);
 
   useEffect(() => {
-    sb.auth.getSession().then(({ data }) => { setS(data.session); load(data.session); });
-    const { data: l } = sb.auth.onAuthStateChange((_, x) => { setS(x); load(x); });
+    sb.auth.getSession()
+      .then(({ data }) => {
+        if (!data.session && typeof navigator !== 'undefined' && !navigator.onLine && restoreOfflineCache()) return;
+        setS(data.session);
+        load(data.session);
+      })
+      .catch(() => { restoreOfflineCache(); });
+    const { data: l } = sb.auth.onAuthStateChange((_, x) => {
+      if (!x && typeof navigator !== 'undefined' && !navigator.onLine) return;
+      setS(x);
+      load(x);
+    });
     return () => l.subscription.unsubscribe();
-  }, [load]);
+  }, [load, restoreOfflineCache]);
+
+  const signOut = async () => {
+    try { localStorage.removeItem('va_offline_cache'); } catch {}
+    await sb.auth.signOut();
+  };
 
   const approved = !!(me && me.status === 'approved');
   const notifications = useMemo(
@@ -176,7 +259,7 @@ export default function App() {
     if (!approved || typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
     let pushed = [];
     try { pushed = JSON.parse(localStorage.getItem('va_notified_keys') || '[]'); } catch {}
-    const fresh = notifications.filter(n => !pushed.includes(n.id) && n.kind !== 'info' || (!pushed.includes(n.id) && n.id.startsWith('rem_')));
+    const fresh = notifications.filter(n => (!pushed.includes(n.id) && n.kind !== 'info') || (!pushed.includes(n.id) && n.id.startsWith('rem_')));
     if (fresh.length === 0) return;
 
     (async () => {
@@ -210,10 +293,13 @@ export default function App() {
   const onHomeData = useCallback((h, u) => {
     setHistData(h);
     setUpData(u);
-  }, []);
+    try {
+      if (me) localStorage.setItem('va_offline_cache', JSON.stringify({ me, histData: h, upData: u, at: Date.now() }));
+    } catch {}
+  }, [me]);
 
   const out = (
-    <button className="btn ghost" onClick={() => sb.auth.signOut()}>
+    <button className="btn ghost" onClick={signOut}>
       <Icon name="logout" size={16} /> تسجيل الخروج
     </button>
   );
@@ -292,6 +378,12 @@ export default function App() {
   } else {
     body = <>
       <main>
+        {isOffline && (
+          <div className="card warn" style={{ marginTop: 0 }}>
+            <b>📡 وضع عدم الاتصال (Offline)</b>
+            <small style={{ display: 'block' }}>يمكنك فتح «🪪 كارنيهي» ليمسحه المسؤول أو مراجعة سجلك المحفوظ.</small>
+          </div>
+        )}
         {tab === 'home' && (
           <Home
             say={say}
@@ -301,6 +393,8 @@ export default function App() {
             ask={ask}
             onOpenCard={() => setShowCard(true)}
             onData={onHomeData}
+            isOffline={isOffline}
+            cachedHist={histData}
           />
         )}
         {tab === 'dash' && staff && <Dashboard say={say} me={me} onGoAdmin={() => setTab('admin')} />}
@@ -380,7 +474,7 @@ export default function App() {
       onInstall={handleInstall}
       notifState={notifState}
       onEnableNotifs={handleEnableNotifs}
-      onSignOut={() => sb.auth.signOut()}
+      onSignOut={signOut}
     />
     {body}
   </>;

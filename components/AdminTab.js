@@ -1,30 +1,47 @@
 import { useEffect, useState, useCallback } from 'react';
-import * as XLSX from 'xlsx';
 import { sb } from '../lib/supabase';
-import { COMMS, dig } from './utils';
+import { COMMS, dig, fmt, triggerPush } from './utils';
+import { exportXlsx, readTableFile } from './excel';
 import { MemberLine, Tag } from './ui';
 import { Icon } from './Icons';
 
 export function Admin({ say, onChanged, ask }) {
+  const [sub, setSub] = useState('accounts');
   const [u, setU] = useState([]);
   const [reqs, setReqs] = useState([]);
+  const [roster, setRoster] = useState([]);
+  const [logs, setLogs] = useState([]);
   const [q, setQ] = useState('');
+  const [rf, setRf] = useState({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
 
   const load = useCallback(async () => {
-    const [{ data: users }, { data: requests }] = await Promise.all([
+    const [{ data: users }, { data: requests }, { data: rList }, { data: aLogs }] = await Promise.all([
       sb.from('profiles').select('*').order('status', { ascending: false }).order('created_at', { ascending: false }),
-      sb.from('registration_requests').select('*').eq('status', 'pending').order('created_at', { ascending: false })
+      sb.from('registration_requests').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
+      sb.from('roster').select('*').order('name'),
+      sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(120)
     ]);
     setU(users || []);
     setReqs(requests || []);
+    setRoster(rList || []);
+    setLogs(aLogs || []);
     onChanged && onChanged('high_board');
   }, [onChanged]);
 
   useEffect(() => { load(); }, [load]);
 
-  const up = async (id, p) => {
-    const { error } = await sb.from('profiles').update(p).eq('id', id);
+  const upProfile = async (x, patch) => {
+    const nextRole = patch.role ?? x.role;
+    const nextStatus = patch.status ?? x.status;
+    const nextComm = 'committee' in patch ? patch.committee : x.committee;
+    const { error } = await sb.rpc('admin_update_profile', {
+      p_id: x.id,
+      p_role: nextRole,
+      p_status: nextStatus,
+      p_committee: nextComm || null
+    });
     if (error) return say(error.message);
+    if (patch.status === 'approved') triggerPush(sb, 'user_approved', null, x.id);
     say('تم التحديث ✅');
     load();
   };
@@ -47,15 +64,15 @@ export function Admin({ say, onChanged, ask }) {
     });
   };
 
-  const del = x => {
+  const delProfile = x => {
     ask({
       type: 'confirm',
       danger: true,
       title: `حذف حساب ${x.name}؟`,
-      body: 'سيتم حذف ملف العضو من التطبيق (مع بقائه في شيت roster).',
+      body: 'سيتم حذف ملف العضو من التطبيق (مع بقائه في شيت roster وتسجيل الإجراء في السجل الرقابي).',
       confirmText: 'حذف الحساب',
       onConfirm: async () => {
-        const { error } = await sb.from('profiles').delete().eq('id', x.id);
+        const { error } = await sb.rpc('admin_delete_profile', { p_id: x.id });
         if (error) return say(error.message);
         say('تم حذف الحساب');
         load();
@@ -66,110 +83,289 @@ export function Admin({ say, onChanged, ask }) {
   const reviewReq = async (id, approve) => {
     const { error } = await sb.rpc('review_registration_request', { p_req_id: id, p_approve: approve });
     if (error) return say(error.message);
+    if (approve) triggerPush(sb, 'user_approved', null, id);
     say(approve ? 'تمت إضافة العضو لقاعدة البيانات وتفعيله ✅' : 'تم رفض الطلب');
     load();
+  };
+
+  const downloadTemplate = async () => {
+    const aoa = [
+      ['الاسم', 'الفرقة', 'الكلية', 'الرقم القومي', 'رقم الواتساب', 'اللجنة'],
+      ['أحمد محمد علي', 'الثالثة', 'الهندسة', '30201010203040', '01012345678', 'OC'],
+      ['سارة محمود حسن', 'الثانية', 'الآداب', '30305050204050', '01123456789', 'HR']
+    ];
+    await exportXlsx('نموذج-استيراد-الأعضاء.xlsx', 'الأعضاء', aoa);
+    say('تم تحميل نموذج Excel الجاهز ✅');
   };
 
   const imp = async e => {
     const f = e.target.files[0];
     if (!f) return;
-    const wb = XLSX.read(await f.arrayBuffer());
-    const j = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false, defval: '' });
-    const g = (o, ...k) => { for (const x of k) if (String(o[x] || '').trim()) return String(o[x]).trim(); return ''; };
-    const cm = { oc: 'OC', hr: 'HR', media: 'Media', 'high board': 'High Board', high_board: 'High Board', hb: 'High Board' };
-    const rows = j.map(o => ({
-      national_id: dig(g(o, 'الرقم القومي', 'الرقم القومى', 'national_id')),
-      name: g(o, 'الاسم', 'name'),
-      year: g(o, 'الفرقة'),
-      faculty: g(o, 'الكلية'),
-      whatsapp: dig(g(o, 'رقم الواتساب', 'الواتساب')),
-      committee: cm[g(o, 'اللجنة', 'committee').toLowerCase()] || null
-    })).filter(r => r.national_id && r.name);
-    const { error } = await sb.from('roster').upsert(rows);
-    say(error ? error.message : `تم استيراد ${rows.length} عضو لقاعدة البيانات ✅`);
+    try {
+      const j = await readTableFile(f);
+      const g = (o, ...k) => { for (const x of k) if (String(o[x] || '').trim()) return String(o[x]).trim(); return ''; };
+      const cm = { oc: 'OC', hr: 'HR', media: 'Media', 'high board': 'High Board', high_board: 'High Board', hb: 'High Board' };
+      const rows = j.map(o => ({
+        national_id: dig(g(o, 'الرقم القومي', 'الرقم القومى', 'national_id')),
+        name: g(o, 'الاسم', 'name'),
+        year: g(o, 'الفرقة'),
+        faculty: g(o, 'الكلية'),
+        whatsapp: dig(g(o, 'رقم الواتساب', 'الواتساب')),
+        committee: cm[g(o, 'اللجنة', 'committee').toLowerCase()] || null
+      })).filter(r => /^\d{14}$/.test(r.national_id) && r.name);
+      if (rows.length === 0) {
+        say('لم يتم العثور على صفوف صالحة (تأكد من أسماء الأعمدة والرقم القومي 14 رقم)');
+      } else {
+        const { error } = await sb.from('roster').upsert(rows);
+        say(error ? error.message : `تم استيراد ${rows.length} عضو لقاعدة البيانات ✅`);
+        load();
+      }
+    } catch {
+      say('تعذر قراءة الملف — تأكد إنه بصيغة .xlsx أو .csv');
+    }
     e.target.value = '';
   };
 
-  const filtered = u.filter(x => !q || (x.name || '').includes(q) || x.national_id.includes(q) || (x.committee || '').includes(q));
+  const saveRosterMember = async e => {
+    e.preventDefault();
+    const cleanNid = dig(rf.national_id);
+    if (!/^\d{14}$/.test(cleanNid)) return say('الرقم القومي لازم 14 رقم');
+    if (rf.name.trim().length < 2) return say('اكتب الاسم بالكامل');
+    const { error } = await sb.rpc('upsert_roster_member', {
+      p_nid: cleanNid,
+      p_name: rf.name.trim(),
+      p_year: rf.year.trim(),
+      p_faculty: rf.faculty.trim(),
+      p_whatsapp: dig(rf.whatsapp),
+      p_committee: rf.committee || null
+    });
+    if (error) return say(error.message);
+    say('تم حفظ بيانات العضو في قاعدة البيانات ✅');
+    setRf({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
+    load();
+  };
+
+  const deleteRoster = r => {
+    ask({
+      type: 'confirm',
+      danger: true,
+      title: `حذف ${r.name} من قاعدة البيانات (Roster)؟`,
+      body: `الرقم القومي: ${r.national_id}`,
+      confirmText: 'حذف من القاعدة',
+      onConfirm: async () => {
+        const { error } = await sb.rpc('delete_roster_member', { p_nid: r.national_id });
+        if (error) return say(error.message);
+        say('تم الحذف من قاعدة البيانات');
+        load();
+      }
+    });
+  };
+
+  const filteredUsers = u.filter(x => !q || (x.name || '').includes(q) || x.national_id.includes(q) || (x.committee || '').includes(q));
+  const filteredRoster = roster.filter(r => !q || (r.name || '').includes(q) || r.national_id.includes(q) || (r.committee || '').includes(q) || (r.faculty || '').includes(q));
+  const filteredLogs = logs.filter(l => !q || (l.actor_name || '').includes(q) || (l.action || '').includes(q) || (l.target_name || '').includes(q) || (l.details || '').includes(q));
 
   return (
     <div className="anim-up">
-      {reqs.length > 0 && (
-        <div className="card warn">
-          <h3 style={{ marginTop: 0 }} className="gap">
-            <Icon name="bell" /> طلبات إضافة غير مسجلين بقاعدة البيانات ({reqs.length})
-          </h3>
-          <p style={{ margin: '4px 0 8px', fontSize: '.85rem' }}>
-            أشخاص سجلوا لأول مرة وبياناتهم غير موجودة في الشيت — عند القبول يتم إضافتهم إلى `roster` وقبولهم كأعضاء تلقائياً:
-          </p>
-          {reqs.map(r => (
-            <div className="card" key={r.id} style={{ margin: '8px 0' }}>
-              <div className="row" style={{ paddingTop: 0, borderBottom: 0 }}>
-                <MemberLine m={r} extra={`قومي: ${r.national_id} • ${r.email || '—'}`} />
+      <div className="card">
+        <div className="gap">
+          <button type="button" className={'btn sm ' + (sub === 'accounts' ? '' : 'ghost')} onClick={() => setSub('accounts')}>
+            👤 الحسابات والطلبات ({u.length})
+          </button>
+          <button type="button" className={'btn sm ' + (sub === 'roster' ? '' : 'ghost')} onClick={() => setSub('roster')}>
+            📋 قاعدة البيانات ({roster.length})
+          </button>
+          <button type="button" className={'btn sm ' + (sub === 'audit' ? '' : 'ghost')} onClick={() => setSub('audit')}>
+            🛡️ السجل الرقابي ({logs.length})
+          </button>
+        </div>
+      </div>
+
+      {sub === 'accounts' && (
+        <>
+          {reqs.length > 0 && (
+            <div className="card warn">
+              <h3 style={{ marginTop: 0 }} className="gap">
+                <Icon name="bell" /> طلبات إضافة غير مسجلين بقاعدة البيانات ({reqs.length})
+              </h3>
+              <p style={{ margin: '4px 0 8px', fontSize: '.85rem' }}>
+                أشخاص سجلوا لأول مرة وبياناتهم غير موجودة في الشيت — عند القبول يتم إضافتهم إلى Roster وقبولهم تلقائياً:
+              </p>
+              {reqs.map(r => (
+                <div className="card" key={r.id} style={{ margin: '8px 0' }}>
+                  <div className="row" style={{ paddingTop: 0, borderBottom: 0 }}>
+                    <MemberLine m={r} extra={`قومي: ${r.national_id} • ${r.email || '—'}`} />
+                  </div>
+                  <div className="gap" style={{ marginTop: 8 }}>
+                    <button className="btn sm green" onClick={() => reviewReq(r.id, true)}>قبول وإضافة لقاعدة البيانات ✅</button>
+                    <button className="btn sm red" onClick={() => reviewReq(r.id, false)}>رفض</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="card">
+            <div className="row" style={{ paddingTop: 0 }}>
+              <h3 style={{ margin: 0 }} className="gap"><Icon name="excel" /> استيراد شيت الأعضاء</h3>
+              <button type="button" className="btn sm ghost" onClick={downloadTemplate}>
+                <Icon name="download" size={14} /> تحميل نموذج Excel
+              </button>
+            </div>
+            <p style={{ fontSize: '.84rem', color: 'var(--muted)' }}>
+              الأعمدة: الاسم، الفرقة، الكلية، الرقم القومي، رقم الواتساب، اللجنة (OC / HR / Media / High Board)
+            </p>
+            <input type="file" accept=".xlsx,.csv" onChange={imp} />
+          </div>
+
+          <div className="card">
+            <div className="row" style={{ paddingTop: 0 }}>
+              <b>الحسابات المسجلة ({filteredUsers.length})</b>
+            </div>
+            <input
+              placeholder="ابحث بالاسم أو الرقم القومي أو اللجنة…"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+            />
+            {filteredUsers.map(x => (
+              <div className="card" key={x.id} style={{ background: '#fbfdff' }}>
+                <div className="row" style={{ paddingTop: 0 }}>
+                  <MemberLine m={x} extra={`قومي: ${x.national_id}`} />
+                  <Tag s={x.status === 'approved' ? 'present' : x.status === 'rejected' ? 'absent' : 'late'} text={x.status === 'approved' ? 'مفعل' : x.status === 'rejected' ? 'مرفوض' : 'معلق'} />
+                </div>
+                <div className="gap" style={{ marginTop: 8 }}>
+                  {x.status !== 'approved' && <button className="btn sm green" onClick={() => upProfile(x, { status: 'approved' })}>موافقة</button>}
+                  {x.status !== 'rejected' && <button className="btn sm ghost" onClick={() => upProfile(x, { status: 'rejected' })}>رفض</button>}
+                  <select
+                    style={{ width: 'auto', margin: 0 }}
+                    value={x.role}
+                    onChange={e => {
+                      const nextRole = e.target.value;
+                      const patch = { role: nextRole };
+                      if (nextRole === 'high_board' && !x.committee) patch.committee = 'High Board';
+                      upProfile(x, patch);
+                    }}
+                  >
+                    <option value="member">Member</option>
+                    <option value="head">Head</option>
+                    <option value="high_board">High Board</option>
+                  </select>
+                  <select
+                    style={{ width: 'auto', margin: 0 }}
+                    value={x.committee || ''}
+                    onChange={e => upProfile(x, { committee: e.target.value || null })}
+                  >
+                    <option value="">بدون لجنة</option>
+                    {COMMS.map(c => <option key={c}>{c}</option>)}
+                  </select>
+                  <button className="btn sm ghost" onClick={() => editNid(x)}>تعديل الرقم القومي</button>
+                  <button className="btn sm red" onClick={() => delProfile(x)}>حذف</button>
+                </div>
               </div>
-              <div className="gap" style={{ marginTop: 8 }}>
-                <button className="btn sm green" onClick={() => reviewReq(r.id, true)}>قبول وإضافة لقاعدة البيانات ✅</button>
-                <button className="btn sm red" onClick={() => reviewReq(r.id, false)}>رفض</button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {sub === 'roster' && (
+        <>
+          <form className="card" onSubmit={saveRosterMember}>
+            <div className="row" style={{ paddingTop: 0 }}>
+              <h3 style={{ margin: 0 }}>➕ إضافة / تعديل عضو في الـ Roster</h3>
+              <button type="button" className="btn sm ghost" onClick={downloadTemplate}>نموذج Excel</button>
+            </div>
+            <label style={{ marginTop: 8 }}>الرقم القومي (14 رقم)</label>
+            <input inputMode="numeric" value={rf.national_id} onChange={e => setRf({ ...rf, national_id: e.target.value })} placeholder="30105010201693" />
+            <label>الاسم بالكامل</label>
+            <input value={rf.name} onChange={e => setRf({ ...rf, name: e.target.value })} />
+            <div className="grid-2">
+              <div>
+                <label>الكلية</label>
+                <input value={rf.faculty} onChange={e => setRf({ ...rf, faculty: e.target.value })} />
+              </div>
+              <div>
+                <label>الفرقة</label>
+                <input value={rf.year} onChange={e => setRf({ ...rf, year: e.target.value })} />
+              </div>
+            </div>
+            <div className="grid-2">
+              <div>
+                <label>رقم الواتساب</label>
+                <input inputMode="tel" value={rf.whatsapp} onChange={e => setRf({ ...rf, whatsapp: e.target.value })} placeholder="01xxxxxxxxx" />
+              </div>
+              <div>
+                <label>اللجنة</label>
+                <select value={rf.committee} onChange={e => setRf({ ...rf, committee: e.target.value })}>
+                  <option value="">بدون لجنة</option>
+                  {COMMS.map(c => <option key={c}>{c}</option>)}
+                </select>
+              </div>
+            </div>
+            <button type="submit" className="btn big">حفظ في قاعدة البيانات</button>
+          </form>
+
+          <div className="card">
+            <b>أعضاء قاعدة البيانات ({filteredRoster.length})</b>
+            <input
+              placeholder="ابحث بالاسم أو الرقم القومي أو اللجنة…"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+            />
+            {filteredRoster.map(r => (
+              <div className="row" key={r.national_id}>
+                <MemberLine m={r} extra={`قومي: ${r.national_id}`} />
+                <div className="gap">
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    onClick={() => {
+                      setRf({
+                        national_id: r.national_id,
+                        name: r.name || '',
+                        faculty: r.faculty || '',
+                        year: r.year || '',
+                        whatsapp: r.whatsapp || '',
+                        committee: r.committee || ''
+                      });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  >
+                    ✏️ تعديل
+                  </button>
+                  <button type="button" className="btn sm red" onClick={() => deleteRoster(r)}>حذف</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {sub === 'audit' && (
+        <div className="card">
+          <div className="row" style={{ paddingTop: 0 }}>
+            <b>🛡️ السجل الرقابي للإدارة ({filteredLogs.length})</b>
+            <button type="button" className="btn sm ghost" onClick={load}>تحديث</button>
+          </div>
+          <input
+            placeholder="ابحث باسم المسؤول أو العضو أو نوع الإجراء…"
+            value={q}
+            onChange={e => setQ(e.target.value)}
+          />
+          {filteredLogs.length === 0 && <p className="muted">لا توجد حركات مسجلة بعد.</p>}
+          {filteredLogs.map(l => (
+            <div className="row" key={l.id}>
+              <div>
+                <div className="gap">
+                  <span className="tag comm">{l.action}</span>
+                  {l.target_name && <b>{l.target_name}</b>}
+                </div>
+                <small>بواسطة: {l.actor_name || 'النظام'} • {fmt(l.created_at)}</small>
+                {l.details && <small>{l.details}</small>}
               </div>
             </div>
           ))}
         </div>
       )}
-
-      <div className="card">
-        <h3 style={{ marginTop: 0 }} className="gap"><Icon name="excel" /> استيراد شيت الأعضاء (Excel / CSV)</h3>
-        <p style={{ fontSize: '.85rem', color: 'var(--muted)' }}>
-          الأعمدة: الاسم، الفرقة، الكلية، الرقم القومي، رقم الواتساب، اللجنة (OC / HR / Media / High Board)
-        </p>
-        <input type="file" accept=".xlsx,.xls,.csv" onChange={imp} />
-      </div>
-
-      <div className="card">
-        <div className="row" style={{ paddingTop: 0 }}>
-          <b>الحسابات المسجلة ({filtered.length})</b>
-        </div>
-        <input
-          placeholder="ابحث بالاسم أو الرقم القومي أو اللجنة…"
-          value={q}
-          onChange={e => setQ(e.target.value)}
-        />
-        {filtered.map(x => (
-          <div className="card" key={x.id} style={{ background: '#fbfdff' }}>
-            <div className="row" style={{ paddingTop: 0 }}>
-              <MemberLine m={x} extra={`قومي: ${x.national_id}`} />
-              <Tag s={x.status === 'approved' ? 'present' : x.status === 'rejected' ? 'absent' : 'late'} text={x.status === 'approved' ? 'مفعل' : x.status === 'rejected' ? 'مرفوض' : 'معلق'} />
-            </div>
-            <div className="gap" style={{ marginTop: 8 }}>
-              {x.status !== 'approved' && <button className="btn sm green" onClick={() => up(x.id, { status: 'approved' })}>موافقة</button>}
-              {x.status !== 'rejected' && <button className="btn sm ghost" onClick={() => up(x.id, { status: 'rejected' })}>رفض</button>}
-              <select
-                style={{ width: 'auto', margin: 0 }}
-                value={x.role}
-                onChange={e => {
-                  const nextRole = e.target.value;
-                  const patch = { role: nextRole };
-                  if (nextRole === 'high_board' && !x.committee) patch.committee = 'High Board';
-                  up(x.id, patch);
-                }}
-              >
-                <option value="member">Member</option>
-                <option value="head">Head</option>
-                <option value="high_board">High Board</option>
-              </select>
-              <select
-                style={{ width: 'auto', margin: 0 }}
-                value={x.committee || ''}
-                onChange={e => up(x.id, { committee: e.target.value || null })}
-              >
-                <option value="">بدون لجنة</option>
-                {COMMS.map(c => <option key={c}>{c}</option>)}
-              </select>
-              <button className="btn sm ghost" onClick={() => editNid(x)}>تعديل الرقم القومي</button>
-              <button className="btn sm red" onClick={() => del(x)}>حذف</button>
-            </div>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
