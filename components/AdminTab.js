@@ -14,6 +14,7 @@ export function Admin({ say, onChanged, ask }) {
   const [q, setQ] = useState('');
   const [logAction, setLogAction] = useState('');
   const [rf, setRf] = useState({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
+  const [savingRoster, setSavingRoster] = useState(false);
 
   const load = useCallback(async () => {
     const [{ data: users }, { data: requests }, { data: rList }, { data: aLogs }] = await Promise.all([
@@ -129,21 +130,27 @@ export function Admin({ say, onChanged, ask }) {
 
   const saveRosterMember = async e => {
     e.preventDefault();
+    if (savingRoster) return;
     const cleanNid = dig(rf.national_id);
     if (!/^\d{14}$/.test(cleanNid)) return say('الرقم القومي لازم 14 رقم');
     if (rf.name.trim().length < 2) return say('اكتب الاسم بالكامل');
-    const { error } = await sb.rpc('upsert_roster_member', {
-      p_nid: cleanNid,
-      p_name: rf.name.trim(),
-      p_year: rf.year.trim(),
-      p_faculty: rf.faculty.trim(),
-      p_whatsapp: dig(rf.whatsapp),
-      p_committee: rf.committee || null
-    });
-    if (error) return say(error.message);
-    say('تم حفظ بيانات العضو في قاعدة البيانات ✅');
-    setRf({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
-    load();
+    setSavingRoster(true);
+    try {
+      const { error } = await sb.rpc('upsert_roster_member', {
+        p_nid: cleanNid,
+        p_name: rf.name.trim(),
+        p_year: rf.year.trim(),
+        p_faculty: rf.faculty.trim(),
+        p_whatsapp: dig(rf.whatsapp),
+        p_committee: rf.committee || null
+      });
+      if (error) return say(error.message);
+      say('تم حفظ بيانات العضو في قاعدة البيانات ✅');
+      setRf({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
+      load();
+    } finally {
+      setSavingRoster(false);
+    }
   };
 
   const deleteRoster = r => {
@@ -306,7 +313,9 @@ export function Admin({ say, onChanged, ask }) {
                 </select>
               </div>
             </div>
-            <button type="submit" className="btn big">حفظ في قاعدة البيانات</button>
+            <button type="submit" disabled={savingRoster} className="btn big">
+              {savingRoster ? 'جاري الحفظ…' : 'حفظ في قاعدة البيانات'}
+            </button>
           </form>
 
           <div className="card">

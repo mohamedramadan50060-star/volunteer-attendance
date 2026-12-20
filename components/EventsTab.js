@@ -72,6 +72,7 @@ export function Events({ say, me, ask }) {
   const [viewEv, setViewEv] = useState(null);
   const [rsvpEv, setRsvpEv] = useState(null);
   const [pushing, setPushing] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const set = k => e => setF({ ...f, [k]: e.target.value });
 
@@ -89,11 +90,35 @@ export function Events({ say, me, ask }) {
 
   const submit = async e => {
     e.preventDefault();
+    if (busy) return;
     if (!f.name.trim()) return say('اكتب اسم الفاعلية');
+    if (f.end < f.start) return say('تاريخ النهاية لازم يكون بعد أو يساوي البداية');
+    setBusy(true);
 
-    if (editingId) {
-      const { error } = await sb.rpc('update_event', {
-        p_id: editingId,
+    try {
+      if (editingId) {
+        const { error } = await sb.rpc('update_event', {
+          p_id: editingId,
+          p_name: f.name.trim(),
+          p_place: f.place.trim(),
+          p_start: f.start,
+          p_end: f.end,
+          p_start_time: f.startTime || null,
+          p_end_time: f.endTime || null,
+          p_grace: Number(f.grace),
+          p_target: hb ? f.target : (me.committee || 'ALL'),
+          p_checkout: f.checkout,
+          p_cert: hb ? f.cert : false
+        });
+        if (error) return say(error.message);
+        say('تم تعديل الفاعلية بنجاح ✅');
+        setEditingId(null);
+        setF(emptyForm(hb, me.committee));
+        load();
+        return;
+      }
+
+      const { data: newId, error } = await sb.rpc('create_event', {
         p_name: f.name.trim(),
         p_place: f.place.trim(),
         p_start: f.start,
@@ -106,30 +131,13 @@ export function Events({ say, me, ask }) {
         p_cert: hb ? f.cert : false
       });
       if (error) return say(error.message);
-      say('تم تعديل الفاعلية بنجاح ✅');
-      setEditingId(null);
+      say('تم إنشاء الفاعلية وإرسال التذكير للأعضاء ✅');
+      if (newId) triggerPush(sb, 'event_created_push', newId);
       setF(emptyForm(hb, me.committee));
       load();
-      return;
+    } finally {
+      setBusy(false);
     }
-
-    const { data: newId, error } = await sb.rpc('create_event', {
-      p_name: f.name.trim(),
-      p_place: f.place.trim(),
-      p_start: f.start,
-      p_end: f.end,
-      p_start_time: f.startTime || null,
-      p_end_time: f.endTime || null,
-      p_grace: Number(f.grace),
-      p_target: hb ? f.target : (me.committee || 'ALL'),
-      p_checkout: f.checkout,
-      p_cert: hb ? f.cert : false
-    });
-    if (error) return say(error.message);
-    say('تم إنشاء الفاعلية وإرسال التذكير للأعضاء ✅');
-    if (newId) triggerPush(sb, 'event_created_push', newId);
-    setF(emptyForm(hb, me.committee));
-    load();
   };
 
   const startEdit = e => {
@@ -281,8 +289,8 @@ export function Events({ say, me, ask }) {
             <span>🎓 تفعيل إصدار شهادة شكر وتقدير للحاضرين</span>
           </label>
         )}
-        <button type="submit" className="btn big">
-          {editingId ? 'حفظ التعديلات ✅' : 'إنشاء الفاعلية'}
+        <button type="submit" disabled={busy} className="btn big">
+          {busy ? 'جاري التنفيذ…' : (editingId ? 'حفظ التعديلات ✅' : 'إنشاء الفاعلية')}
         </button>
       </form>
 
