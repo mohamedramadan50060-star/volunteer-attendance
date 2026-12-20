@@ -42,6 +42,13 @@ export default function App() {
   const [dataLoadedAt, setDataLoadedAt] = useState(0);
   const [autoScanTick, setAutoScanTick] = useState(0);
   const swRegRef = useRef(null);
+  const meRef = useRef(null);
+  const dbNotifsRef = useRef([]);
+  const lastAuthKeyRef = useRef('__init__');
+  const loadingInFlightRef = useRef(null);
+
+  useEffect(() => { meRef.current = me; }, [me]);
+  useEffect(() => { dbNotifsRef.current = dbNotifs; }, [dbNotifs]);
 
   const say = useCallback(m => {
     setMsg(m);
@@ -297,19 +304,32 @@ export default function App() {
   }, [loadAlerts, restoreOfflineCache, runAutoMessages, syncPushSubscription]);
 
   useEffect(() => {
-    sb.auth.getSession()
-      .then(({ data }) => {
-        if (!data.session && typeof navigator !== 'undefined' && !navigator.onLine && restoreOfflineCache()) return;
-        setS(data.session);
-        load(data.session);
-      })
-      .catch(() => { restoreOfflineCache(); });
-    const { data: l } = sb.auth.onAuthStateChange((_, x) => {
-      if (!x && typeof navigator !== 'undefined' && !navigator.onLine) return;
-      setS(x);
-      load(x);
+    let active = true;
+    const handleSession = (ss, force = false) => {
+      if (!active) return;
+      if (!ss && typeof navigator !== 'undefined' && !navigator.onLine) {
+        restoreOfflineCache();
+        return;
+      }
+      const nextKey = ss?.user?.id || 'none';
+      if (!force && lastAuthKeyRef.current === nextKey) return;
+      lastAuthKeyRef.current = nextKey;
+      setS(ss);
+      loadingInFlightRef.current = load(ss);
+    };
+
+    const { data: l } = sb.auth.onAuthStateChange((_ev, x) => {
+      handleSession(x);
     });
-    return () => l.subscription.unsubscribe();
+
+    sb.auth.getSession()
+      .then(({ data }) => handleSession(data.session))
+      .catch(() => { restoreOfflineCache(); });
+
+    return () => {
+      active = false;
+      l.subscription.unsubscribe();
+    };
   }, [load, restoreOfflineCache]);
 
   const signOut = async () => {
@@ -332,7 +352,10 @@ export default function App() {
     if (!approved || typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
     let pushed = [];
     try { pushed = JSON.parse(localStorage.getItem('va_notified_keys') || '[]'); } catch {}
-    const fresh = notifications.filter(n => (!pushed.includes(n.id) && n.kind !== 'info') || (!pushed.includes(n.id) && n.id.startsWith('rem_')));
+    // إشعارات قاعدة البيانات يصلها Web Push تلقائياً من السيرفر؛ هنا نظهر التنبيهات الفورية المحلية فقط لمنع التكرار
+    const fresh = notifications.filter(
+      n => !n.fromDb && !pushed.includes(n.id) && (n.id.startsWith('rem_') || n.id.startsWith('warn3_'))
+    );
     if (fresh.length === 0) return;
 
     (async () => {
@@ -410,9 +433,17 @@ export default function App() {
     setHistData(h);
     setUpData(u);
     try {
-      if (me) localStorage.setItem('va_offline_cache', JSON.stringify({ me, histData: h, upData: u, dbNotifs, at: Date.now() }));
+      if (meRef.current) {
+        localStorage.setItem('va_offline_cache', JSON.stringify({
+          me: meRef.current,
+          histData: h,
+          upData: u,
+          dbNotifs: dbNotifsRef.current,
+          at: Date.now()
+        }));
+      }
     } catch {}
-  }, [me, dbNotifs]);
+  }, []);
 
   const out = (
     <button className="btn ghost" onClick={signOut}>

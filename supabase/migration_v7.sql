@@ -39,6 +39,10 @@ create table if not exists broadcast_logs(
 create index if not exists idx_event_rsvps_member_id on event_rsvps(member_id);
 create index if not exists idx_event_rsvps_day_id on event_rsvps(day_id);
 create index if not exists idx_broadcast_logs_created_at on broadcast_logs(created_at desc);
+create index if not exists idx_broadcast_logs_sender_id on broadcast_logs(sender_id);
+create index if not exists idx_event_dispatches_sent_by on event_dispatches(sent_by);
+create index if not exists idx_notifications_event_id on notifications(event_id);
+create index if not exists idx_notifications_day_id on notifications(day_id);
 
 alter table event_dispatches enable row level security;
 alter table event_rsvps enable row level security;
@@ -966,6 +970,10 @@ begin
   return coalesce(v_cnt, 0);
 end $$;
 
+revoke execute on function guard_profile() from public, anon, authenticated;
+revoke execute on function my_role() from public, anon;
+revoke execute on function my_committee() from public, anon;
+revoke execute on function is_bootstrap_hb() from public, anon;
 revoke execute on function create_event(text, text, date, date, time, time, int, text, boolean, boolean) from public, anon;
 revoke execute on function toggle_day_certificate(uuid, boolean) from public, anon;
 revoke execute on function import_roster_batch(jsonb) from public, anon;
@@ -977,6 +985,9 @@ revoke execute on function process_auto_event_messages() from public, anon;
 revoke execute on function get_push_targets(text, uuid, uuid) from public, anon;
 revoke execute on function dispatch_event_message(text, uuid) from public, anon;
 
+grant execute on function my_role() to authenticated;
+grant execute on function my_committee() to authenticated;
+grant execute on function is_bootstrap_hb() to authenticated;
 grant execute on function create_event(text, text, date, date, time, time, int, text, boolean, boolean) to authenticated;
 grant execute on function toggle_day_certificate(uuid, boolean) to authenticated;
 grant execute on function import_roster_batch(jsonb) to authenticated;

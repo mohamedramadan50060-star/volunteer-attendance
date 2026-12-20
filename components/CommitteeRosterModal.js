@@ -14,7 +14,7 @@ export function CommitteeRosterModal({ committee, members, onClose, say }) {
   );
 
   const exportCommittee = async () => {
-    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'التأخير', 'الأعذار', 'الغياب', 'الساعات', 'النقاط', 'النسبة %'];
+    const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'الحضور', 'تأخير بعذر', 'تأخير بدون عذر (خصم)', 'الأعذار', 'الغياب', 'الساعات', 'النقاط', 'النسبة %'];
     const aoa = [
       ['كشف أعضاء اللجنة', committee],
       ['إجمالي الأعضاء', list.length],
@@ -22,8 +22,9 @@ export function CommitteeRosterModal({ committee, members, onClose, say }) {
       cols,
       ...list.map(m => [
         m.name, m.national_id, m.committee, m.faculty || '', m.year || '', m.whatsapp || '',
-        ACC_ST[m.account_status] || m.account_status, Number(m.present || 0), Number(m.late || 0),
-        Number(m.excused || 0), Number(m.absent || 0), Number(m.hours || 0), Number(m.points || 0), `${m.rate || 0}%`
+        ACC_ST[m.account_status] || m.account_status, Number(m.present || 0), Number(m.late_excused || 0),
+        Number(m.late_unexcused ?? m.late ?? 0), Number(m.excused || 0), Number(m.absent || 0),
+        Number(m.hours || 0), Number(m.points || 0), `${m.rate || 0}%`
       ])
     ];
     await exportXlsx(`كشف-لجنة-${committee}.xlsx`, committee, aoa);
@@ -64,7 +65,7 @@ export function CommitteeRosterModal({ committee, members, onClose, say }) {
                 <div className="row" key={m.national_id}>
                   <MemberLine
                     m={m}
-                    extra={`قومي: ${m.national_id} • ${m.present} حضر • ${m.late} تأخير • ${m.absent} غياب`}
+                    extra={`قومي: ${m.national_id} • ${m.present} حضر • ${Number(m.late_excused || 0)} تأخير بعذر • ${Number(m.late_unexcused ?? m.late ?? 0)} تأخير بخصم • ${m.absent} غياب`}
                   />
                   <div className="gap">
                     <span className={'tag ' + t.cls}>{t.icon} {m.points || 0} ن</span>

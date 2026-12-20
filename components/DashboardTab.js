@@ -282,37 +282,6 @@ export function Dashboard({ say, me, onGoAdmin }) {
         </div>
       )}
 
-      <form className="card" onSubmit={sendBroadcast}>
-        <div className="row" style={{ paddingTop: 0 }}>
-          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
-          <span className="tag comm">
-            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
-          </span>
-        </div>
-        {hb && (
-          <div style={{ marginTop: 8 }}>
-            <label>موجهة إلى</label>
-            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
-              <option value="ALL">كل الفريق بالكامل</option>
-              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
-              <option value="BOARD">Heads و High Board فقط</option>
-            </select>
-          </div>
-        )}
-        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
-        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
-        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
-        <textarea
-          rows={3}
-          value={bBody}
-          onChange={e => setBBody(e.target.value)}
-          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
-        />
-        <button type="submit" disabled={bBusy} className="btn big">
-          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
-        </button>
-      </form>
-
       <div className="card">
         <b>{hb ? 'أداء اللجان' : 'أداء اللجنة'}</b>
         {(d.committees || []).length === 0 && <p className="muted">لا توجد بيانات لجان بعد.</p>}
@@ -339,37 +308,6 @@ export function Dashboard({ say, me, onGoAdmin }) {
           </div>
         ))}
       </div>
-
-      <form className="card" onSubmit={sendBroadcast}>
-        <div className="row" style={{ paddingTop: 0 }}>
-          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
-          <span className="tag comm">
-            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
-          </span>
-        </div>
-        {hb && (
-          <div style={{ marginTop: 8 }}>
-            <label>موجهة إلى</label>
-            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
-              <option value="ALL">كل الفريق بالكامل</option>
-              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
-              <option value="BOARD">Heads و High Board فقط</option>
-            </select>
-          </div>
-        )}
-        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
-        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
-        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
-        <textarea
-          rows={3}
-          value={bBody}
-          onChange={e => setBBody(e.target.value)}
-          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
-        />
-        <button type="submit" disabled={bBusy} className="btn big">
-          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
-        </button>
-      </form>
 
       <div className="card">
         <b>ملخص الفاعليات وكشوف الحضور</b>
@@ -403,37 +341,6 @@ export function Dashboard({ say, me, onGoAdmin }) {
           </div>
         ))}
       </div>
-
-      <form className="card" onSubmit={sendBroadcast}>
-        <div className="row" style={{ paddingTop: 0 }}>
-          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
-          <span className="tag comm">
-            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
-          </span>
-        </div>
-        {hb && (
-          <div style={{ marginTop: 8 }}>
-            <label>موجهة إلى</label>
-            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
-              <option value="ALL">كل الفريق بالكامل</option>
-              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
-              <option value="BOARD">Heads و High Board فقط</option>
-            </select>
-          </div>
-        )}
-        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
-        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
-        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
-        <textarea
-          rows={3}
-          value={bBody}
-          onChange={e => setBBody(e.target.value)}
-          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
-        />
-        <button type="submit" disabled={bBusy} className="btn big">
-          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
-        </button>
-      </form>
 
       <div className="card">
         <b>سجل جميع الأعضاء ({members.length})</b>

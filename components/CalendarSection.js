@@ -106,7 +106,7 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
   return (
     <div id="upcoming-calendar" className="card">
       <div className="row" style={{ paddingTop: 0 }}>
-        <b className="gap"><Icon name="events" size={17} /> تقويم والفاعليات القادمة ({up.length})</b>
+        <b className="gap"><Icon name="events" size={17} /> تقويم الفاعليات القادمة ({up.length})</b>
         {selectedDay && (
           <button type="button" className="btn sm ghost" onClick={() => setSelectedDay('')}>
             عرض الكل

@@ -114,9 +114,12 @@ export const buildMemberNotifications = (me, history = [], upcoming = [], existi
   const toCairoDate = iso => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }) : '');
   const hasDbToday = (kind, evId) =>
     (existingDb || []).some(n => n.kind === kind && (evId ? n.event_id === evId : toCairoDate(n.created_at) === td));
+  const hasDbEventNotif = evId => (existingDb || []).some(n => n.event_id === evId);
+  const hasDbWarning = cnt =>
+    (existingDb || []).some(n => n.kind === 'warning' && ((n.title || '').includes(String(cnt)) || toCairoDate(n.created_at) === td));
 
   const totalAbsent = history.filter(x => x.status === 'absent').length;
-  if (totalAbsent >= 3 && !hasDbToday('warning', null)) {
+  if (totalAbsent >= 3 && !hasDbWarning(totalAbsent)) {
     list.push({
       id: `warn3_${totalAbsent}`,
       kind: 'warning',
@@ -190,6 +193,7 @@ export const buildMemberNotifications = (me, history = [], upcoming = [], existi
   }
 
   for (const u of upcoming.slice(0, 3)) {
+    if (u.rsvp_status || hasDbEventNotif(u.event_id)) continue;
     list.push({
       id: `up_${u.day_id}`,
       kind: 'info',
