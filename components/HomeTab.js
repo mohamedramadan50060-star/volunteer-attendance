@@ -4,6 +4,7 @@ import { TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmtClock, fmtTime, getDe
 import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
+import { CalendarSection } from './CalendarSection';
 
 export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, dataLoadedAt, autoScanTick }) {
   const [h, setH] = useState(cachedHist || []);
@@ -147,42 +148,7 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
         <div><b>{totalHrs}</b>ساعات التطوع</div>
       </div>
 
-      {up.length > 0 && (
-        <div className="card">
-          <div className="row" style={{ paddingTop: 0 }}>
-            <b className="gap"><Icon name="events" size={16} /> الفاعليات القادمة ({up.length})</b>
-          </div>
-          {up.map(x => (
-            <div className="row" key={x.day_id}>
-              <div>
-                <div className="gap">
-                  <b>{x.event_name}</b>
-                  {x.target_scope !== 'ALL' && (
-                    <span className="tag comm">{TARGET_LABELS[x.target_scope] || x.target_scope}</span>
-                  )}
-                </div>
-                <small>
-                  📅 {x.day}
-                  {x.place ? ' • 📍 ' + x.place : ''}
-                  {x.start_time ? ` • 🕒 ${fmtClock(x.start_time)}${x.end_time ? ' - ' + fmtClock(x.end_time) : ''} (سماح ${x.grace_minutes || 0} د)` : ''}
-                </small>
-                {x.excuse_reason && <small style={{ display: 'block' }}>سبب الاعتذار: {x.excuse_reason}</small>}
-              </div>
-              <div className="gap">
-                {x.excuse_status === 'approved' && <Tag s="excused" text="تم قبول العذر ✅" />}
-                {x.excuse_status === 'pending' && <Tag s="late" text="عذر قيد المراجعة" />}
-                {x.excuse_status === 'rejected' && <Tag s="absent" text="العذر مرفوض" />}
-                {(!x.excuse_status || x.excuse_status === 'rejected') && (
-                  <button className="btn sm ghost" onClick={() => requestExcuse({ ...x, event_name: x.event_name })}>
-                    📝 تقديم عذر قبل البداية
-                  </button>
-                )}
-                {!x.excuse_status && <Tag s="comm" text="قادم" />}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      <CalendarSection up={up} say={say} ask={ask} reload={() => load(true)} isOffline={isOffline} />
 
       <div className="card">
         <div className="row" style={{ paddingTop: 0 }}>

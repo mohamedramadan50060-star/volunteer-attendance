@@ -11,15 +11,6 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    const priv = process.env.VAPID_PRIVATE_KEY;
-    const sub = process.env.VAPID_SUBJECT || 'mailto:mohamed.ramadan50060@gmail.com';
-    if (!pub || !priv) {
-      return NextResponse.json({ sent: 0, skipped: 'missing_vapid' });
-    }
-
-    setVapidDetails(sub, pub, priv);
-
     const { kind, eventId = null, targetUserId = null } = await req.json();
     const sb = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -38,9 +29,18 @@ export async function POST(req) {
     }
 
     const list = targets || [];
+    const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    const priv = process.env.VAPID_PRIVATE_KEY;
+    const sub = process.env.VAPID_SUBJECT || 'mailto:mohamed.ramadan50060@gmail.com';
+    if (!pub || !priv) {
+      return NextResponse.json({ sent: 0, total: list.length, skipped: 'missing_vapid' });
+    }
+
     if (list.length === 0) {
       return NextResponse.json({ sent: 0, total: 0 });
     }
+
+    setVapidDetails(sub, pub, priv);
 
     let sent = 0;
     const expired = [];

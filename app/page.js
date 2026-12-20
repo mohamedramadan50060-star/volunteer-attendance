@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { sb } from '../lib/supabase';
-import { buildMemberNotifications, dig, getDeviceId, urlBase64ToUint8Array } from '../components/utils';
+import { buildMemberNotifications, dig, getDeviceId, triggerPush, urlBase64ToUint8Array } from '../components/utils';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/Icons';
 import { Auth, LinkNid } from '../components/AuthScreens';
@@ -220,6 +220,23 @@ export default function App() {
     setAlerts((rCount || 0) + (pCount || 0) + (eCount || 0) + (lCount || 0));
   }, []);
 
+  const runAutoMessages = useCallback(async () => {
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const last = Number(sessionStorage.getItem('va_auto_msg_at') || 0);
+      if (Date.now() - last < 90000) return;
+      sessionStorage.setItem('va_auto_msg_at', String(Date.now()));
+      const { data: res } = await sb.rpc('process_auto_event_messages');
+      if (res && Array.isArray(res.queued) && res.queued.length > 0) {
+        for (const q of res.queued) {
+          triggerPush(sb, q.kind, q.eventId);
+        }
+        const { data: n } = await sb.rpc('my_notifications');
+        if (n) setDbNotifs(n.map(x => ({ ...x, fromDb: true })));
+      }
+    } catch {}
+  }, []);
+
   const restoreOfflineCache = useCallback(() => {
     try {
       const raw = localStorage.getItem('va_offline_cache');
@@ -252,6 +269,7 @@ export default function App() {
         loadAlerts(data.role);
         syncPushSubscription();
         if (data.status === 'approved') {
+          await runAutoMessages();
           const [{ data: h }, { data: u }, { data: n }] = await Promise.all([
             sb.rpc('my_history'),
             sb.rpc('my_upcoming'),
@@ -276,7 +294,7 @@ export default function App() {
     } catch {
       if (restoreOfflineCache()) setIsOffline(true);
     }
-  }, [loadAlerts, restoreOfflineCache, syncPushSubscription]);
+  }, [loadAlerts, restoreOfflineCache, runAutoMessages, syncPushSubscription]);
 
   useEffect(() => {
     sb.auth.getSession()
@@ -366,6 +384,11 @@ export default function App() {
     if (n.action_type === 'scan') {
       setTab('home');
       setAutoScanTick(t => t + 1);
+      return;
+    }
+    if (n.action_type === 'calendar') {
+      setTab('home');
+      setTimeout(() => document.getElementById('upcoming-calendar')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
       return;
     }
     const isStaff = !!(me && me.status === 'approved' && me.role !== 'member');

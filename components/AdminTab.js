@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { COMMS, dig, fmt, triggerPush } from './utils';
 import { exportXlsx, readTableFile } from './excel';
+import { COMMS, dig, exportAuditExcel, exportRosterExcel, fmt, triggerPush } from './utils';
 import { MemberLine, Tag } from './ui';
 import { Icon } from './Icons';
 
@@ -12,6 +12,7 @@ export function Admin({ say, onChanged, ask }) {
   const [roster, setRoster] = useState([]);
   const [logs, setLogs] = useState([]);
   const [q, setQ] = useState('');
+  const [logAction, setLogAction] = useState('');
   const [rf, setRf] = useState({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
 
   const load = useCallback(async () => {
@@ -116,8 +117,8 @@ export function Admin({ say, onChanged, ask }) {
       if (rows.length === 0) {
         say('لم يتم العثور على صفوف صالحة (تأكد من أسماء الأعمدة والرقم القومي 14 رقم)');
       } else {
-        const { error } = await sb.from('roster').upsert(rows);
-        say(error ? error.message : `تم استيراد ${rows.length} عضو لقاعدة البيانات ✅`);
+        const { data: cnt, error } = await sb.rpc('import_roster_batch', { p_rows: rows });
+        say(error ? error.message : `تم استيراد/تحديث ${cnt ?? rows.length} عضو في قاعدة البيانات ✅`);
         load();
       }
     } catch {
@@ -163,7 +164,11 @@ export function Admin({ say, onChanged, ask }) {
 
   const filteredUsers = u.filter(x => !q || (x.name || '').includes(q) || x.national_id.includes(q) || (x.committee || '').includes(q));
   const filteredRoster = roster.filter(r => !q || (r.name || '').includes(q) || r.national_id.includes(q) || (r.committee || '').includes(q) || (r.faculty || '').includes(q));
-  const filteredLogs = logs.filter(l => !q || (l.actor_name || '').includes(q) || (l.action || '').includes(q) || (l.target_name || '').includes(q) || (l.details || '').includes(q));
+  const filteredLogs = logs.filter(l => {
+    if (logAction && l.action !== logAction) return false;
+    return !q || (l.actor_name || '').includes(q) || (l.action || '').includes(q) || (l.target_name || '').includes(q) || (l.details || '').includes(q);
+  });
+  const actionOptions = Array.from(new Set(logs.map(l => l.action).filter(Boolean)));
 
   return (
     <div className="anim-up">
@@ -305,7 +310,16 @@ export function Admin({ say, onChanged, ask }) {
           </form>
 
           <div className="card">
-            <b>أعضاء قاعدة البيانات ({filteredRoster.length})</b>
+            <div className="row" style={{ paddingTop: 0 }}>
+              <b>أعضاء قاعدة البيانات ({filteredRoster.length})</b>
+              <button
+                type="button"
+                className="btn sm green"
+                onClick={() => exportRosterExcel(filteredRoster, say)}
+              >
+                <Icon name="excel" size={14} /> تصدير قاعدة البيانات Excel
+              </button>
+            </div>
             <input
               placeholder="ابحث بالاسم أو الرقم القومي أو اللجنة…"
               value={q}
@@ -344,13 +358,29 @@ export function Admin({ say, onChanged, ask }) {
         <div className="card">
           <div className="row" style={{ paddingTop: 0 }}>
             <b>🛡️ السجل الرقابي للإدارة ({filteredLogs.length})</b>
-            <button type="button" className="btn sm ghost" onClick={load}>تحديث</button>
+            <div className="gap">
+              <button
+                type="button"
+                className="btn sm green"
+                onClick={() => exportAuditExcel(filteredLogs, say)}
+              >
+                <Icon name="excel" size={14} /> تصدير Excel
+              </button>
+              <button type="button" className="btn sm ghost" onClick={load}>تحديث</button>
+            </div>
           </div>
-          <input
-            placeholder="ابحث باسم المسؤول أو العضو أو نوع الإجراء…"
-            value={q}
-            onChange={e => setQ(e.target.value)}
-          />
+          <div className="gap" style={{ marginTop: 8 }}>
+            <input
+              placeholder="ابحث باسم المسؤول أو العضو أو التفاصيل…"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              style={{ flex: 2, minWidth: 160, margin: 0 }}
+            />
+            <select value={logAction} onChange={e => setLogAction(e.target.value)} style={{ flex: 1, minWidth: 140, margin: 0 }}>
+              <option value="">كل الحركات ({logs.length})</option>
+              {actionOptions.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </div>
           {filteredLogs.length === 0 && <p className="muted">لا توجد حركات مسجلة بعد.</p>}
           {filteredLogs.map(l => (
             <div className="row" key={l.id}>
@@ -358,9 +388,15 @@ export function Admin({ say, onChanged, ask }) {
                 <div className="gap">
                   <span className="tag comm">{l.action}</span>
                   {l.target_name && <b>{l.target_name}</b>}
+                  {l.target_committee && <span className="tag">{l.target_committee}</span>}
                 </div>
-                <small>بواسطة: {l.actor_name || 'النظام'} • {fmt(l.created_at)}</small>
-                {l.details && <small>{l.details}</small>}
+                <small>
+                  بواسطة: <b>{l.actor_name || 'النظام'}</b>
+                  {l.actor_role ? ` (${l.actor_role})` : ''}
+                  {l.actor_committee ? ` • لجنة ${l.actor_committee}` : ''}
+                  {' • '}{fmt(l.created_at)}
+                </small>
+                {l.details && <small style={{ display: 'block', color: '#243b57' }}>{l.details}</small>}
               </div>
             </div>
           ))}

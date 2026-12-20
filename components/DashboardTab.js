@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
 import {
-  ACC_ST, TARGET_LABELS, daysAgo, exportEventReportExcel,
+  ACC_ST, COMMS, TARGET_LABELS, daysAgo, exportEventReportExcel,
   getTier, monthStart, today, triggerPush, waLink, waWarningText
 } from './utils';
 import { exportXlsx } from './excel';
@@ -18,6 +18,10 @@ export function Dashboard({ say, me, onGoAdmin }) {
   const [flt, setFlt] = useState('all');
   const [viewEv, setViewEv] = useState(null);
   const [viewComm, setViewComm] = useState(null);
+  const [bTarget, setBTarget] = useState(() => (me.role === 'high_board' ? 'ALL' : (me.committee || 'OC')));
+  const [bTitle, setBTitle] = useState('');
+  const [bBody, setBBody] = useState('');
+  const [bBusy, setBBusy] = useState(false);
   const hb = me.role === 'high_board';
 
   const load = useCallback((fDate = from, tDate = to) => {
@@ -103,6 +107,26 @@ export function Dashboard({ say, me, onGoAdmin }) {
     say(`تم إرسال رسائل التحذير لجميع المتغيبين 3+ مرات (+ ${res.sent || 0} إشعار Push) 🔔`);
   };
 
+  const sendBroadcast = async e => {
+    e.preventDefault();
+    if (!bTitle.trim() || !bBody.trim()) return say('اكتب عنوان ونص الرسالة الجماعية');
+    setBBusy(true);
+    const { data: res, error } = await sb.rpc('send_broadcast', {
+      p_target: hb ? bTarget : (me.committee || ''),
+      p_title: bTitle.trim(),
+      p_body: bBody.trim()
+    });
+    if (error) {
+      setBBusy(false);
+      return say(error.message);
+    }
+    const pushRes = await triggerPush(sb, 'broadcast');
+    setBBusy(false);
+    setBTitle('');
+    setBBody('');
+    say(`تم إرسال الرسالة الجماعية إلى ${res?.count || 0} عضو (+ ${pushRes?.sent || 0} إشعار Push) 📢`);
+  };
+
   return (
     <div className="anim-up">
       {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
@@ -132,6 +156,37 @@ export function Dashboard({ say, me, onGoAdmin }) {
           <button className="btn sm" onClick={onGoAdmin}>الإدارة</button>
         </div>
       )}
+
+      <form className="card" onSubmit={sendBroadcast}>
+        <div className="row" style={{ paddingTop: 0 }}>
+          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
+          <span className="tag comm">
+            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
+          </span>
+        </div>
+        {hb && (
+          <div style={{ marginTop: 8 }}>
+            <label>موجهة إلى</label>
+            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
+              <option value="ALL">كل الفريق بالكامل</option>
+              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
+              <option value="BOARD">Heads و High Board فقط</option>
+            </select>
+          </div>
+        )}
+        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
+        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
+        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
+        <textarea
+          rows={3}
+          value={bBody}
+          onChange={e => setBBody(e.target.value)}
+          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
+        />
+        <button type="submit" disabled={bBusy} className="btn big">
+          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
+        </button>
+      </form>
 
       <div className="card">
         <div className="row" style={{ paddingTop: 0 }}>
@@ -227,6 +282,37 @@ export function Dashboard({ say, me, onGoAdmin }) {
         </div>
       )}
 
+      <form className="card" onSubmit={sendBroadcast}>
+        <div className="row" style={{ paddingTop: 0 }}>
+          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
+          <span className="tag comm">
+            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
+          </span>
+        </div>
+        {hb && (
+          <div style={{ marginTop: 8 }}>
+            <label>موجهة إلى</label>
+            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
+              <option value="ALL">كل الفريق بالكامل</option>
+              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
+              <option value="BOARD">Heads و High Board فقط</option>
+            </select>
+          </div>
+        )}
+        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
+        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
+        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
+        <textarea
+          rows={3}
+          value={bBody}
+          onChange={e => setBBody(e.target.value)}
+          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
+        />
+        <button type="submit" disabled={bBusy} className="btn big">
+          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
+        </button>
+      </form>
+
       <div className="card">
         <b>{hb ? 'أداء اللجان' : 'أداء اللجنة'}</b>
         {(d.committees || []).length === 0 && <p className="muted">لا توجد بيانات لجان بعد.</p>}
@@ -253,6 +339,37 @@ export function Dashboard({ say, me, onGoAdmin }) {
           </div>
         ))}
       </div>
+
+      <form className="card" onSubmit={sendBroadcast}>
+        <div className="row" style={{ paddingTop: 0 }}>
+          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
+          <span className="tag comm">
+            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
+          </span>
+        </div>
+        {hb && (
+          <div style={{ marginTop: 8 }}>
+            <label>موجهة إلى</label>
+            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
+              <option value="ALL">كل الفريق بالكامل</option>
+              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
+              <option value="BOARD">Heads و High Board فقط</option>
+            </select>
+          </div>
+        )}
+        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
+        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
+        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
+        <textarea
+          rows={3}
+          value={bBody}
+          onChange={e => setBBody(e.target.value)}
+          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
+        />
+        <button type="submit" disabled={bBusy} className="btn big">
+          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
+        </button>
+      </form>
 
       <div className="card">
         <b>ملخص الفاعليات وكشوف الحضور</b>
@@ -286,6 +403,37 @@ export function Dashboard({ say, me, onGoAdmin }) {
           </div>
         ))}
       </div>
+
+      <form className="card" onSubmit={sendBroadcast}>
+        <div className="row" style={{ paddingTop: 0 }}>
+          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
+          <span className="tag comm">
+            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
+          </span>
+        </div>
+        {hb && (
+          <div style={{ marginTop: 8 }}>
+            <label>موجهة إلى</label>
+            <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
+              <option value="ALL">كل الفريق بالكامل</option>
+              {COMMS.map(c => <option key={c} value={c}>لجنة {c} فقط</option>)}
+              <option value="BOARD">Heads و High Board فقط</option>
+            </select>
+          </div>
+        )}
+        <label style={{ marginTop: 6 }}>عنوان الرسالة</label>
+        <input value={bTitle} onChange={e => setBTitle(e.target.value)} placeholder="مثال: تعليمات هامة للاجتماع القادم" />
+        <label>نص الرسالة (تصل باسم كل عضو ولجنته)</label>
+        <textarea
+          rows={3}
+          value={bBody}
+          onChange={e => setBBody(e.target.value)}
+          placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
+        />
+        <button type="submit" disabled={bBusy} className="btn big">
+          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
+        </button>
+      </form>
 
       <div className="card">
         <b>سجل جميع الأعضاء ({members.length})</b>

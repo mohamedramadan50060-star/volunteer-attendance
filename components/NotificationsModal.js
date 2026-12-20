@@ -7,6 +7,7 @@ const KIND_TONE = {
   thanks: 'success',
   excuse_approved: 'success',
   late_approved: 'success',
+  broadcast: 'info',
   success: 'success',
   missed: 'warn',
   reminder: 'info',
@@ -24,12 +25,13 @@ const KIND_LABEL = {
   thanks: '🌟 رسالة شكر',
   missed: '💙 افتقاد وتشجيع',
   warning: '⚠️ تنبيه غياب',
+  broadcast: '📢 رسالة جماعية',
   excuse_approved: '✅ قبول عذر غياب',
   excuse_rejected: '❌ رفض عذر غياب',
   late_approved: '⏱️ قبول عذر تأخير',
   late_rejected: '❌ رفض طلب تأخير',
   late_penalty: '⏱️ خصم تأخير بدون عذر',
-  reminder: '⏰ تذكير فاعلية',
+  reminder: '⏰ تذكير / موقف حضور',
   request: '📩 طلب مراجعة',
   info: '🔔 إشعار'
 };

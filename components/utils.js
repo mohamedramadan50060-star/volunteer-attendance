@@ -259,6 +259,73 @@ export const exportEventReportExcel = async (data, say) => {
   say && say(`تم تصدير كشف "${ev.name}" بنجاح ✅`);
 };
 
+const RSVP_AR = { going: 'هيحضر في الميعاد', late: 'هيحضر متأخر', absent: 'مش هيحضر', none: 'لم يسجل موقفه' };
+
+export const exportRsvpExcel = async (data, say) => {
+  if (!data || !data.day) return;
+  const d = data.day;
+  const s = data.summary || {};
+  const members = data.members || [];
+  const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'موقف الحضور', 'السبب / العذر', 'قبل 24 ساعة؟', 'وقت التسجيل'];
+  const aoa = [
+    ['كشف مواقف حضور الفاعلية القادمة (RSVP)', d.event_name],
+    ['التاريخ والمكان', `${d.day}${d.place ? ' • ' + d.place : ''}`],
+    ['ملخص المواقف', `الإجمالي ${s.total || 0} | هيحضر ${s.going || 0} | متأخر ${s.late || 0} | غياب ${s.absent || 0} | لم يسجل ${s.no_response || 0}`],
+    [],
+    cols,
+    ...members.map(m => [
+      m.name,
+      m.national_id,
+      m.committee,
+      m.faculty || '',
+      m.year || '',
+      m.whatsapp || '',
+      ACC_ST[m.account_status] || m.account_status,
+      RSVP_AR[m.rsvp_status] || m.rsvp_status,
+      m.rsvp_reason || '',
+      m.rsvp_status === 'none' ? '—' : (m.submitted_before_24h ? 'نعم (قبل 24 س)' : 'لا'),
+      m.rsvp_at ? fmt(m.rsvp_at) : ''
+    ])
+  ];
+  await exportXlsx(`مواقف-${d.event_name}-${d.day}.xlsx`, 'مواقف الحضور', aoa);
+  say && say(`تم تصدير كشف مواقف "${d.event_name}" بنجاح ✅`);
+};
+
+export const exportRosterExcel = async (rows = [], say) => {
+  const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'رقم الواتساب'];
+  const aoa = [
+    ['قاعدة بيانات فريق المتطوعين (Roster)', `الإجمالي: ${rows.length}`],
+    ['تاريخ التصدير', today()],
+    [],
+    cols,
+    ...rows.map(r => [r.name, r.national_id, r.committee || 'بدون لجنة', r.faculty || '', r.year || '', r.whatsapp || ''])
+  ];
+  await exportXlsx(`قاعدة-بيانات-المتطوعين-${today()}.xlsx`, 'قاعدة البيانات', aoa);
+  say && say('تم تصدير قاعدة البيانات على هيئة Excel ✅');
+};
+
+export const exportAuditExcel = async (logs = [], say) => {
+  const cols = ['التاريخ والوقت', 'المسؤول المنفذ', 'الدور', 'لجنة المسؤول', 'الإجراء', 'الهدف / المستفيد', 'لجنة الهدف', 'التفاصيل الدقيقة'];
+  const aoa = [
+    ['السجل الرقابي للإدارة (Audit Log)', `عدد السجلات: ${logs.length}`],
+    ['تاريخ التصدير', today()],
+    [],
+    cols,
+    ...logs.map(l => [
+      fmt(l.created_at),
+      l.actor_name || 'النظام',
+      l.actor_role || '—',
+      l.actor_committee || '—',
+      l.action,
+      l.target_name || '—',
+      l.target_committee || '—',
+      l.details || ''
+    ])
+  ];
+  await exportXlsx(`السجل-الرقابي-${today()}.xlsx`, 'السجل الرقابي', aoa);
+  say && say('تم تصدير السجل الرقابي بنجاح ✅');
+};
+
 export const getDeviceId = () => {
   if (typeof window === 'undefined') return '';
   try {

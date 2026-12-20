@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
-import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmtClock, today, triggerPush } from './utils';
+import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmt, fmtClock, today, triggerPush } from './utils';
 import { Icon } from './Icons';
 import { Portal } from './ui';
 import { EventAttendeesModal } from './EventAttendeesModal';
+import { RsvpListModal } from './RsvpListModal';
 
 function QR({ day, kind, title, onClose, say }) {
   const [t, setT] = useState('');
@@ -69,11 +70,15 @@ export function Events({ say, me, ask }) {
   const [ev, setEv] = useState([]);
   const [qr, setQr] = useState(null);
   const [viewEv, setViewEv] = useState(null);
+  const [rsvpEv, setRsvpEv] = useState(null);
+  const [pushing, setPushing] = useState('');
 
   const set = k => e => setF({ ...f, [k]: e.target.value });
 
   const load = useCallback(() => {
-    sb.from('events').select('*,event_days(id,day,certificate_enabled)').order('start_date', { ascending: false })
+    sb.from('events')
+      .select('*,event_days(id,day,certificate_enabled),event_dispatches(kind,mode,recipient_count,sent_at)')
+      .order('start_date', { ascending: false })
       .then(({ data }) => {
         const list = data || [];
         setEv(hb ? list : list.filter(x => x.target_scope === 'ALL' || x.target_scope === me.committee));
@@ -153,9 +158,13 @@ export function Events({ say, me, ask }) {
   };
 
   const sendEventPush = async (evObj, kind, label) => {
+    const key = evObj.id + '_' + kind;
+    setPushing(key);
     const res = await triggerPush(sb, kind, evObj.id);
+    setPushing('');
     if (!res || res.error) return say(res?.error || 'تعذر إرسال الإشعارات');
-    say(`تم إرسال ${label} لحسابات الأعضاء (+ ${res.sent || 0} إشعار Push) 🔔`);
+    load();
+    say(`تم إرسال ${label} داخل التطبيق لجميع المستهدفين (+ ${res.sent || 0} إشعار Push) 🔔`);
   };
 
   const copyInvite = async e => {
@@ -198,6 +207,7 @@ export function Events({ say, me, ask }) {
     <div className="anim-up">
       {qr && <QR {...qr} say={say} onClose={() => setQr(null)} />}
       {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
+      {rsvpEv && <RsvpListModal eventObj={rsvpEv} me={me} say={say} onClose={() => setRsvpEv(null)} />}
 
       <form className={'card ' + (editingId ? 'warn' : '')} onSubmit={submit}>
         <div className="row" style={{ paddingTop: 0 }}>
@@ -298,6 +308,9 @@ export function Events({ say, me, ask }) {
               <button type="button" className="btn sm" onClick={() => setViewEv(e.id)}>
                 👥 كشف الحضور
               </button>
+              <button type="button" className="btn sm purple" onClick={() => setRsvpEv(e)}>
+                🗓️ مواقف الحضور (RSVP)
+              </button>
               <button type="button" className="btn sm green" onClick={() => downloadEventSheet(e)}>
                 <Icon name="excel" size={14} /> Excel
               </button>
@@ -313,16 +326,59 @@ export function Events({ say, me, ask }) {
             </div>
 
             <div className="gap" style={{ marginTop: 6 }}>
-              <button type="button" className="btn sm ghost" onClick={() => sendEventPush(e, 'event_reminder', 'التذكير')}>
+              <button
+                type="button"
+                disabled={!!pushing}
+                className="btn sm ghost"
+                onClick={() => sendEventPush(e, 'event_reminder', 'التذكير')}
+              >
                 🔔 إشعار تذكير
               </button>
-              <button type="button" className="btn sm ghost" onClick={() => sendEventPush(e, 'event_thanks', 'رسالة الشكر')}>
+              <button
+                type="button"
+                disabled={!!pushing}
+                className="btn sm ghost"
+                onClick={() => sendEventPush(e, 'event_rsvp_remind', 'تنبيه 24 ساعة لمن لم يسجل')}
+              >
+                ⏳ تنبيه من لم يسجل
+              </button>
+              <button
+                type="button"
+                disabled={!!pushing}
+                className="btn sm ghost"
+                onClick={() => sendEventPush(e, 'event_thanks', 'رسالة الشكر')}
+              >
                 🌟 شكر الحاضرين
               </button>
-              <button type="button" className="btn sm ghost" onClick={() => sendEventPush(e, 'event_missed', 'تشجيع الغياب')}>
+              <button
+                type="button"
+                disabled={!!pushing}
+                className="btn sm ghost"
+                onClick={() => sendEventPush(e, 'event_missed', 'تشجيع الغياب')}
+              >
                 💙 رسالة للغائبين
               </button>
             </div>
+
+            {(e.event_dispatches || []).length > 0 && (
+              <div className="gap" style={{ marginTop: 6 }}>
+                {(e.event_dispatches || []).map(dp => {
+                  const lbl = dp.kind === 'thanks' ? '🌟 شكر'
+                    : dp.kind === 'missed' ? '💙 افتقاد'
+                    : dp.kind === 'rsvp_24h' ? '⏳ تنبيه 24س'
+                    : '🔔 تذكير';
+                  return (
+                    <span
+                      key={dp.kind}
+                      className="tag excused"
+                      title={dp.sent_at ? fmt(dp.sent_at) : ''}
+                    >
+                      {lbl}: أُرسل ({dp.mode === 'auto' ? 'تلقائي' : 'يدوي'} • {dp.recipient_count || 0})
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="gap" style={{ marginTop: 8 }}>
               {[...e.event_days].sort((a, b) => a.day.localeCompare(b.day)).map(d => (
