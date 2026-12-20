@@ -133,9 +133,19 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
               key={cell.iso}
               onClick={() => setSelectedDay(isSel ? '' : cell.iso)}
               className={`cal-cell ${hasEv ? 'has-ev' : ''} ${isSel ? 'sel' : ''} ${isTd ? 'today' : ''}`}
+              title={hasEv ? cell.items.map(ev => ev.event_name).join(' • ') : cell.iso}
             >
-              <span>{cell.dayNum}</span>
-              {hasEv && <i className="cal-dot">{cell.items.length}</i>}
+              {hasEv ? (
+                <>
+                  <span className="cal-ev-logo-wrap">
+                    <img src="/logo.png" alt="فاعلية" className="cal-ev-logo" />
+                    {cell.items.length > 1 && <i className="cal-ev-count">{cell.items.length}</i>}
+                  </span>
+                  <span className="cal-day-num">{cell.dayNum}</span>
+                </>
+              ) : (
+                <span className="cal-day-num">{cell.dayNum}</span>
+              )}
             </button>
           );
         })}

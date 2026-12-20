@@ -1,5 +1,5 @@
-const CACHE_NAME = 'va-shell-v5';
-const SHELL_ASSETS = ['/', '/logo.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const CACHE_NAME = 'va-shell-v6';
+const SHELL_ASSETS = ['/', '/logo.png', '/icon-192.png', '/icon-512.png', '/badge-96.png', '/apple-touch-icon.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(
@@ -69,7 +69,11 @@ self.addEventListener('push', event => {
     self.registration.showNotification(payload.title, {
       body: payload.body,
       icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      badge: '/badge-96.png',
+      vibrate: [140, 60, 140],
+      renotify: true,
+      tag: payload.tag || payload.url || 'va-notif',
+      timestamp: Date.now(),
       dir: 'rtl',
       lang: 'ar',
       data: { url: payload.url || '/' }

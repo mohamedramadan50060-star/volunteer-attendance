@@ -56,7 +56,7 @@ function CardScanner({ day, kind, say, onScanned, onClose }) {
   );
 }
 
-export function Report({ say, me, ask }) {
+export function Report({ say, me, ask, focusDayId }) {
   const [days, setDays] = useState([]);
   const [day, setDay] = useState('');
   const [rows, setRows] = useState([]);
@@ -77,10 +77,11 @@ export function Report({ say, me, ask }) {
           x => hb || (x.events && (x.events.target_scope === 'ALL' || x.events.target_scope === me.committee))
         );
         setDays(list);
-        const preferred = list.find(x => x.day <= td) || list[0];
+        const focused = focusDayId && list.find(x => x.id === focusDayId);
+        const preferred = focused || list.find(x => x.day <= td) || list[0];
         if (preferred) setDay(preferred.id);
       });
-  }, [hb, me.committee]);
+  }, [hb, me.committee, focusDayId]);
 
   const load = useCallback(() => {
     sb.rpc('pending_day_requests').then(({ data }) => setPendingAll(data || []));

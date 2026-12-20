@@ -1,14 +1,15 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmtClock, fmtTime, getDeviceId, getTier, today, triggerPush } from './utils';
+import { REACTIONS, TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmt, fmtClock, fmtTime, formatRemaining, getDeviceId, getTier, isNotExpired, today, triggerPush } from './utils';
 import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 import { CalendarSection } from './CalendarSection';
 
-export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, dataLoadedAt, autoScanTick }) {
+export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, cachedBroadcasts, dataLoadedAt, autoScanTick, onReactBroadcast }) {
   const [h, setH] = useState(cachedHist || []);
   const [up, setUp] = useState(cachedUp || []);
+  const [bc, setBc] = useState(cachedBroadcasts || []);
   const [scan, setScan] = useState(false);
   const [cert, setCert] = useState(null);
 
@@ -24,21 +25,30 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
     if (Array.isArray(cachedUp)) setUp(cachedUp);
   }, [cachedUp]);
 
+  useEffect(() => {
+    if (Array.isArray(cachedBroadcasts)) setBc(cachedBroadcasts);
+  }, [cachedBroadcasts]);
+
   const load = useCallback(async (force = false) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (!force && dataLoadedAt && Date.now() - dataLoadedAt < 4000) return;
-    const [{ data: hist }, { data: upcoming }] = await Promise.all([
+    const [{ data: hist }, { data: upcoming }, { data: broadcasts }] = await Promise.all([
       sb.rpc('my_history'),
-      sb.rpc('my_upcoming')
+      sb.rpc('my_upcoming'),
+      sb.rpc('my_broadcasts')
     ]);
     const list = hist || [];
     const upList = upcoming || [];
+    const bcList = Array.isArray(broadcasts) ? broadcasts : [];
     setH(list);
     setUp(upList);
-    if (onData) onData(list, upList);
+    setBc(bcList);
+    if (onData) onData(list, upList, bcList);
   }, [onData, dataLoadedAt]);
 
   useEffect(() => { load(false); }, [load]);
+
+  const activeBc = bc.filter(b => isNotExpired(b.expires_at));
 
   const att = h.filter(x => x.status === 'present' || x.status === 'late').length;
   const totalAbsent = h.filter(x => x.status === 'absent').length;
@@ -148,9 +158,61 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
         <div><b>{totalHrs}</b>ساعات التطوع</div>
       </div>
 
+      {activeBc.length > 0 && (
+        <div id="broadcasts-section" className="card">
+          <div className="row" style={{ paddingTop: 0 }}>
+            <b className="gap"><Icon name="bell" size={17} /> 📢 رسائل وتنبيهات الإدارة ({activeBc.length})</b>
+            <small>تفاعل بالريأكت 👇</small>
+          </div>
+          {activeBc.map(b => {
+            const counts = b.reactions || {};
+            return (
+              <div className={`broadcast-card ${!b.is_read ? 'unread' : ''}`} key={b.id}>
+                <div className="row" style={{ paddingTop: 0, borderBottom: 0 }}>
+                  <div>
+                    <div className="gap">
+                      <b>{b.title}</b>
+                      <span className="tag comm">{TARGET_LABELS[b.target_scope] || b.target_scope}</span>
+                      {b.expires_at && <Tag s="gold" text={`⏳ ${formatRemaining(b.expires_at)}`} />}
+                    </div>
+                    <small>
+                      من: {b.sender_name || 'الإدارة'} • {fmt(b.created_at)}
+                      {b.updated_at && b.updated_at !== b.created_at ? ' • معدّلة' : ''}
+                    </small>
+                  </div>
+                </div>
+                <p style={{ margin: '8px 0 4px', whiteSpace: 'pre-line', lineHeight: 1.65, fontSize: '.9rem', color: '#142b47' }}>
+                  {b.body}
+                </p>
+                <div className="react-bar">
+                  {REACTIONS.map(r => {
+                    const cnt = Number(counts[r.key] || 0);
+                    const mine = b.my_reaction === r.key;
+                    return (
+                      <button
+                        key={r.key}
+                        type="button"
+                        disabled={isOffline}
+                        className={'react-btn ' + (mine ? 'on' : '')}
+                        title={r.label}
+                        onClick={() => onReactBroadcast && onReactBroadcast(b.id, r.key, b.notification_id)}
+                      >
+                        <span>{r.emoji}</span>
+                        <span>{r.label}</span>
+                        {cnt > 0 && <b>{cnt}</b>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <CalendarSection up={up} say={say} ask={ask} reload={() => load(true)} isOffline={isOffline} />
 
-      <div className="card">
+      <div id="history-section" className="card">
         <div className="row" style={{ paddingTop: 0 }}>
           <b>سجل الفاعليات والشهادات</b>
           <small>{h.length} يوم</small>

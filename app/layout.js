@@ -3,6 +3,11 @@ import './globals.css';
 export const metadata = {
   title: 'فريق المتطوعين | الحضور',
   description: 'نظام تسجيل ومتابعة حضور فريق المتطوعين — اتحاد طلاب جامعة الإسكندرية',
+  icons: {
+    icon: '/icon-192.png',
+    shortcut: '/icon-192.png',
+    apple: '/apple-touch-icon.png'
+  },
   appleWebApp: { capable: true, title: 'المتطوعين', statusBarStyle: 'default' },
   other: { 'color-scheme': 'light only' }
 };

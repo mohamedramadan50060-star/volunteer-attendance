@@ -1,16 +1,36 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
 import {
-  ACC_ST, COMMS, TARGET_LABELS, daysAgo, exportEventReportExcel,
-  getTier, monthStart, today, triggerPush, waLink, waWarningText
+  ACC_ST, COMMS, REACTIONS, TARGET_LABELS, daysAgo, exportEventReportExcel,
+  fmt, formatRemaining, getTier, monthStart, today, triggerPush, waLink, waWarningText
 } from './utils';
 import { exportXlsx } from './excel';
 import { MemberLine, Ring, Tag } from './ui';
 import { Icon } from './Icons';
 import { EventAttendeesModal } from './EventAttendeesModal';
 import { CommitteeRosterModal } from './CommitteeRosterModal';
+import { BroadcastStatsModal } from './BroadcastStatsModal';
 
-export function Dashboard({ say, me, onGoAdmin }) {
+const DUR_PRESETS = [
+  ['none', 'بدون وقت انتهاء (دائمة)'],
+  ['1', 'تختفي بعد ساعة واحدة'],
+  ['6', 'تختفي بعد 6 ساعات'],
+  ['12', 'تختفي بعد 12 ساعة'],
+  ['24', 'تختفي بعد 24 ساعة (يوم)'],
+  ['48', 'تختفي بعد 48 ساعة (يومان)'],
+  ['168', 'تختفي بعد أسبوع'],
+  ['custom', 'تحديد تاريخ ووقت محدد']
+];
+
+const toLocalDatetimeInput = iso => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const off = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - off * 60000);
+  return local.toISOString().slice(0, 16);
+};
+
+export function Dashboard({ say, me, ask, onGoAdmin }) {
   const [d, setD] = useState(null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(today());
@@ -21,7 +41,12 @@ export function Dashboard({ say, me, onGoAdmin }) {
   const [bTarget, setBTarget] = useState(() => (me.role === 'high_board' ? 'ALL' : (me.committee || 'OC')));
   const [bTitle, setBTitle] = useState('');
   const [bBody, setBBody] = useState('');
+  const [bDur, setBDur] = useState('24');
+  const [bCustomExp, setBCustomExp] = useState('');
+  const [bEditingId, setBEditingId] = useState(null);
   const [bBusy, setBBusy] = useState(false);
+  const [bList, setBList] = useState([]);
+  const [viewBroadcastId, setViewBroadcastId] = useState(null);
   const hb = me.role === 'high_board';
 
   const load = useCallback((fDate = from, tDate = to) => {
@@ -31,6 +56,9 @@ export function Dashboard({ say, me, onGoAdmin }) {
     }).then(({ data, error }) => {
       if (error) say(error.message);
       else setD(data);
+    });
+    sb.rpc('staff_broadcasts').then(({ data }) => {
+      if (Array.isArray(data)) setBList(data);
     });
   }, [from, to, say]);
 
@@ -107,30 +135,109 @@ export function Dashboard({ say, me, onGoAdmin }) {
     say(`تم إرسال رسائل التحذير لجميع المتغيبين 3+ مرات (+ ${res.sent || 0} إشعار Push) 🔔`);
   };
 
-  const sendBroadcast = async e => {
-    e.preventDefault();
-    if (!bTitle.trim() || !bBody.trim()) return say('اكتب عنوان ونص الرسالة الجماعية');
-    setBBusy(true);
-    const { data: res, error } = await sb.rpc('send_broadcast', {
-      p_target: hb ? bTarget : (me.committee || ''),
-      p_title: bTitle.trim(),
-      p_body: bBody.trim()
-    });
-    if (error) {
-      setBBusy(false);
-      return say(error.message);
+  const resolveBroadcastExpiry = () => {
+    if (bDur === 'none') return null;
+    if (bDur === 'custom') {
+      if (!bCustomExp) return '__invalid__';
+      const ts = new Date(bCustomExp);
+      if (Number.isNaN(ts.getTime()) || ts.getTime() <= Date.now()) return '__past__';
+      return ts.toISOString();
     }
-    const pushRes = await triggerPush(sb, 'broadcast');
-    setBBusy(false);
+    const hrs = Number(bDur);
+    if (!hrs) return null;
+    return new Date(Date.now() + hrs * 3600000).toISOString();
+  };
+
+  const resetBroadcastForm = () => {
+    setBEditingId(null);
     setBTitle('');
     setBBody('');
-    say(`تم إرسال الرسالة الجماعية إلى ${res?.count || 0} عضو (+ ${pushRes?.sent || 0} إشعار Push) 📢`);
+    setBDur('24');
+    setBCustomExp('');
+  };
+
+  const startEditBroadcast = b => {
+    setBEditingId(b.id);
+    setBTarget(b.target_scope || 'ALL');
+    setBTitle(b.title || '');
+    setBBody(b.body || '');
+    if (b.expires_at) {
+      setBDur('custom');
+      setBCustomExp(toLocalDatetimeInput(b.expires_at));
+    } else {
+      setBDur('none');
+      setBCustomExp('');
+    }
+    document.getElementById('broadcast-composer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const removeBroadcast = b => {
+    const run = async () => {
+      const { error } = await sb.rpc('delete_broadcast', { p_id: b.id });
+      if (error) return say(error.message);
+      if (bEditingId === b.id) resetBroadcastForm();
+      say('تم حذف الرسالة الجماعية نهائياً');
+      load();
+    };
+    if (ask) {
+      ask({
+        type: 'confirm',
+        danger: true,
+        title: `حذف رسالة "${b.title}"؟`,
+        body: 'سيتم حذف الرسالة وإشعاراتها وإحصائيات التفاعل نهائياً عند كل الأعضاء.',
+        confirmText: 'حذف نهائي',
+        onConfirm: run
+      });
+    } else {
+      run();
+    }
+  };
+
+  const sendBroadcast = async e => {
+    e.preventDefault();
+    if (bBusy) return;
+    if (!bTitle.trim() || !bBody.trim()) return say('اكتب عنوان ونص الرسالة الجماعية');
+    const expIso = resolveBroadcastExpiry();
+    if (expIso === '__invalid__') return say('حدد تاريخ ووقت الانتهاء');
+    if (expIso === '__past__') return say('وقت انتهاء الرسالة لازم يكون في المستقبل');
+
+    setBBusy(true);
+    try {
+      if (bEditingId) {
+        const { error } = await sb.rpc('update_broadcast', {
+          p_id: bEditingId,
+          p_title: bTitle.trim(),
+          p_body: bBody.trim(),
+          p_expires_at: expIso
+        });
+        if (error) return say(error.message);
+        say('تم تعديل الرسالة الجماعية وتحديثها عند جميع المستلمين ✅');
+        resetBroadcastForm();
+        load();
+        return;
+      }
+
+      const { data: res, error } = await sb.rpc('send_broadcast', {
+        p_target: hb ? bTarget : (me.committee || ''),
+        p_title: bTitle.trim(),
+        p_body: bBody.trim(),
+        p_expires_at: expIso
+      });
+      if (error) return say(error.message);
+      const pushRes = await triggerPush(sb, 'broadcast');
+      resetBroadcastForm();
+      load();
+      say(`تم إرسال الرسالة الجماعية إلى ${res?.count || 0} عضو (+ ${pushRes?.sent || 0} إشعار Push) 📢`);
+    } finally {
+      setBBusy(false);
+    }
   };
 
   return (
     <div className="anim-up">
       {viewEv && <EventAttendeesModal eventId={viewEv} me={me} say={say} onClose={() => setViewEv(null)} />}
       {viewComm && <CommitteeRosterModal committee={viewComm} members={allMembers} say={say} onClose={() => setViewComm(null)} />}
+      {viewBroadcastId && <BroadcastStatsModal broadcastId={viewBroadcastId} say={say} onClose={() => setViewBroadcastId(null)} />}
 
       <div className="card hero-dash">
         <div className="row" style={{ padding: 0, borderBottom: 0 }}>
@@ -157,14 +264,22 @@ export function Dashboard({ say, me, onGoAdmin }) {
         </div>
       )}
 
-      <form className="card" onSubmit={sendBroadcast}>
+      <form id="broadcast-composer" className={'card ' + (bEditingId ? 'warn' : '')} onSubmit={sendBroadcast}>
         <div className="row" style={{ paddingTop: 0 }}>
-          <b className="gap"><Icon name="bell" size={16} /> 📢 إرسال رسالة جماعية</b>
-          <span className="tag comm">
-            {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
-          </span>
+          <b className="gap">
+            <Icon name="bell" size={16} />
+            {bEditingId ? '✏️ تعديل الرسالة الجماعية' : '📢 إرسال رسالة جماعية'}
+          </b>
+          <div className="gap">
+            <span className="tag comm">
+              {hb ? 'صلاحية High Board' : `لجنة ${me.committee || '—'} فقط`}
+            </span>
+            {bEditingId && (
+              <button type="button" className="btn sm ghost" onClick={resetBroadcastForm}>إلغاء التعديل</button>
+            )}
+          </div>
         </div>
-        {hb && (
+        {hb && !bEditingId && (
           <div style={{ marginTop: 8 }}>
             <label>موجهة إلى</label>
             <select value={bTarget} onChange={e => setBTarget(e.target.value)}>
@@ -183,10 +298,73 @@ export function Dashboard({ say, me, onGoAdmin }) {
           onChange={e => setBBody(e.target.value)}
           placeholder="اكتب رسالتك للفريق أو اللجنة هنا…"
         />
+        <div className={bDur === 'custom' ? 'grid-2' : ''}>
+          <div>
+            <label>مدة ظهور الرسالة قبل الاختفاء</label>
+            <select value={bDur} onChange={e => setBDur(e.target.value)}>
+              {DUR_PRESETS.map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
+            </select>
+          </div>
+          {bDur === 'custom' && (
+            <div>
+              <label>تاريخ ووقت الاختفاء</label>
+              <input type="datetime-local" value={bCustomExp} onChange={e => setBCustomExp(e.target.value)} />
+            </div>
+          )}
+        </div>
         <button type="submit" disabled={bBusy} className="btn big">
-          {bBusy ? 'جاري الإرسال…' : 'إرسال الرسالة الجماعية الآن 📢'}
+          {bBusy ? 'جاري التنفيذ…' : (bEditingId ? 'حفظ تعديلات الرسالة وتحديثها ✅' : 'إرسال الرسالة الجماعية الآن 📢')}
         </button>
       </form>
+
+      {bList.length > 0 && (
+        <div className="card">
+          <b className="gap"><Icon name="bell" size={16} /> سجل الرسائل الجماعية وإحصائيات التفاعل ({bList.length})</b>
+          {bList.map(b => {
+            const rCounts = b.reactions || {};
+            return (
+              <div className="broadcast-card" key={b.id}>
+                <div className="row" style={{ paddingTop: 0, borderBottom: 0 }}>
+                  <div>
+                    <div className="gap">
+                      <b>📢 {b.title}</b>
+                      <span className="tag comm">{TARGET_LABELS[b.target_scope] || b.target_scope}</span>
+                      <Tag s={b.is_expired ? 'absent' : 'present'} text={b.is_expired ? 'منتهية ومخفية' : (b.expires_at ? formatRemaining(b.expires_at) : 'دائمة')} />
+                    </div>
+                    <small>
+                      أرسلها: {b.sender_name || 'الإدارة'} • {fmt(b.created_at)}
+                      {b.updated_at && b.updated_at !== b.created_at ? ' • معدّلة' : ''}
+                    </small>
+                  </div>
+                </div>
+                <p style={{ margin: '6px 0 8px', fontSize: '.88rem', whiteSpace: 'pre-line', color: '#243b57' }}>{b.body}</p>
+                <div className="gap" style={{ marginBottom: 8 }}>
+                  <span className="tag">👁️ قرأها {b.read_count || 0} / {b.recipient_count || 0}</span>
+                  <span className="tag gold">💬 التفاعلات: {rCounts.total || 0}</span>
+                  {REACTIONS.filter(r => (rCounts[r.key] || 0) > 0).map(r => (
+                    <span className="tag" key={r.key}>{r.emoji} {rCounts[r.key]}</span>
+                  ))}
+                </div>
+                <div className="gap">
+                  <button type="button" className="btn sm" onClick={() => setViewBroadcastId(b.id)}>
+                    📊 إحصائية التفاعل والقراءة
+                  </button>
+                  {b.can_edit && (
+                    <>
+                      <button type="button" className="btn sm ghost" onClick={() => startEditBroadcast(b)}>
+                        ✏️ تعديل
+                      </button>
+                      <button type="button" className="btn sm red" onClick={() => removeBroadcast(b)}>
+                        🗑️ حذف
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div className="card">
         <div className="row" style={{ paddingTop: 0 }}>

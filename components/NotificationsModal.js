@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons';
 import { Portal } from './ui';
-import { fmt } from './utils';
+import { REACTIONS, TARGET_LABELS, fmt, formatRemaining } from './utils';
 
 const KIND_TONE = {
   thanks: 'success',
@@ -36,13 +36,15 @@ const KIND_LABEL = {
   info: '🔔 إشعار'
 };
 
-export function NotificationsModal({ open, onClose, items, readIds, onReadOne, onMarkAllRead, onAction, initialNotifId }) {
+export function NotificationsModal({ open, onClose, items, readIds, onReadOne, onMarkAllRead, onAction, initialNotifId, broadcasts = [], onReactBroadcast }) {
   const [selectedId, setSelectedId] = useState(null);
+  const [flt, setFlt] = useState('all');
   const handledInitRef = useRef('');
 
   useEffect(() => {
     if (!open) {
       setSelectedId(null);
+      setFlt('all');
       handledInitRef.current = '';
       return;
     }
@@ -58,13 +60,23 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
 
   if (!open) return null;
 
+  const isItemRead = n => !!(n.is_read || readIds.includes(n.id));
   const selected = items.find(x => x.id === selectedId) || null;
   const openItem = n => {
     setSelectedId(n.id);
-    onReadOne && onReadOne(n);
+    if (!isItemRead(n)) onReadOne && onReadOne(n);
   };
 
-  const unreadCount = items.filter(n => !n.is_read && !readIds.includes(n.id)).length;
+  const unreadCount = items.filter(n => !isItemRead(n)).length;
+  const visibleItems = items.filter(n => {
+    if (flt === 'unread') return !isItemRead(n);
+    if (flt === 'broadcast') return n.kind === 'broadcast';
+    return true;
+  });
+
+  const matchedBroadcast = selected?.broadcast_id
+    ? broadcasts.find(b => b.id === selected.broadcast_id)
+    : null;
 
   return (
     <Portal>
@@ -91,19 +103,50 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
           {selected ? (
             <div className={`notif-detail ${KIND_TONE[selected.kind] || 'info'}`}>
               <div className="row" style={{ padding: 0, borderBottom: 0 }}>
-                <span className="tag comm">{KIND_LABEL[selected.kind] || '🔔 إشعار'}</span>
+                <div className="gap">
+                  <span className="tag comm">{KIND_LABEL[selected.kind] || '🔔 إشعار'}</span>
+                  {selected.expires_at && <span className="tag gold">⏳ {formatRemaining(selected.expires_at)}</span>}
+                </div>
                 <small>{selected.created_at ? fmt(selected.created_at) : selected.time}</small>
               </div>
               <h3 style={{ margin: '10px 0 8px', color: 'var(--navy)' }}>{selected.title}</h3>
               <p style={{ margin: 0, lineHeight: 1.8, fontSize: '.95rem', whiteSpace: 'pre-line', color: '#142b47' }}>
                 {selected.body}
               </p>
+
+              {matchedBroadcast && (
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--line)' }}>
+                  <small style={{ fontWeight: 700, color: 'var(--navy)' }}>
+                    تفاعل مع الرسالة ({TARGET_LABELS[matchedBroadcast.target_scope] || matchedBroadcast.target_scope}):
+                  </small>
+                  <div className="react-bar">
+                    {REACTIONS.map(r => {
+                      const cnt = Number(matchedBroadcast.reactions?.[r.key] || 0);
+                      const mine = matchedBroadcast.my_reaction === r.key;
+                      return (
+                        <button
+                          key={r.key}
+                          type="button"
+                          className={'react-btn ' + (mine ? 'on' : '')}
+                          onClick={() => onReactBroadcast && onReactBroadcast(matchedBroadcast.id, r.key, selected.id)}
+                        >
+                          <span>{r.emoji}</span>
+                          <span>{r.label}</span>
+                          {cnt > 0 && <b>{cnt}</b>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="gap" style={{ marginTop: 14 }}>
                 {(selected.action_label || selected.action_tab || selected.action_type) && onAction && (
                   <button
                     type="button"
                     className="btn notif-action-btn"
                     onClick={() => {
+                      if (!isItemRead(selected)) onReadOne && onReadOne(selected);
                       onAction(selected);
                       onClose();
                     }}
@@ -117,42 +160,83 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
               </div>
             </div>
           ) : (
-            <div className="notif-list">
-              {items.length === 0 && (
-                <p className="muted" style={{ textAlign: 'center', padding: 18 }}>
-                  لا توجد إشعارات أو رسائل جديدة حالياً.
-                </p>
-              )}
-              {items.map(n => {
-                const unread = !n.is_read && !readIds.includes(n.id);
-                const tone = KIND_TONE[n.kind] || 'info';
-                return (
-                  <button
-                    type="button"
-                    key={n.id}
-                    className={`notif-card clickable ${tone} ${unread ? 'unread' : ''}`}
-                    onClick={() => openItem(n)}
-                  >
-                    <div className="row" style={{ padding: 0, borderBottom: 0, width: '100%' }}>
-                      <b className="gap" style={{ textAlign: 'right' }}>
-                        {unread && <span className="unread-dot" />}
-                        {n.title}
-                      </b>
-                      <small style={{ flexShrink: 0 }}>{n.created_at ? fmt(n.created_at) : n.time}</small>
+            <>
+              <div className="notif-tabs">
+                <button type="button" className={'btn sm ' + (flt === 'all' ? '' : 'ghost')} onClick={() => setFlt('all')}>
+                  الكل ({items.length})
+                </button>
+                <button type="button" className={'btn sm ' + (flt === 'unread' ? '' : 'ghost')} onClick={() => setFlt('unread')}>
+                  غير مقروء ({unreadCount})
+                </button>
+                <button type="button" className={'btn sm ' + (flt === 'broadcast' ? '' : 'ghost')} onClick={() => setFlt('broadcast')}>
+                  الجماعية ({items.filter(x => x.kind === 'broadcast').length})
+                </button>
+              </div>
+
+              <div className="notif-list">
+                {visibleItems.length === 0 && (
+                  <p className="muted" style={{ textAlign: 'center', padding: 18 }}>
+                    {flt === 'unread' ? 'قرأت كل الإشعارات بنجاح ✅' : 'لا توجد إشعارات أو رسائل جديدة حالياً.'}
+                  </p>
+                )}
+                {visibleItems.map(n => {
+                  const unread = !isItemRead(n);
+                  const tone = KIND_TONE[n.kind] || 'info';
+                  return (
+                    <div
+                      key={n.id}
+                      role="button"
+                      tabIndex={0}
+                      className={`notif-card clickable ${tone} ${unread ? 'unread' : ''}`}
+                      onClick={() => openItem(n)}
+                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(n); } }}
+                    >
+                      <div className="row" style={{ padding: 0, borderBottom: 0, width: '100%' }}>
+                        <b className="gap" style={{ textAlign: 'right' }}>
+                          {unread && <span className="unread-dot" />}
+                          {n.title}
+                        </b>
+                        <small style={{ flexShrink: 0 }}>{n.created_at ? fmt(n.created_at) : n.time}</small>
+                      </div>
+                      <p style={{ textAlign: 'right' }}>{n.body}</p>
+                      <div className="row" style={{ padding: '6px 0 0', borderBottom: 0, width: '100%' }}>
+                        <div className="gap">
+                          <small style={{ color: 'var(--blue)', fontWeight: 700 }}>
+                            {unread ? '● اضغط للقراءة' : '✓ مقروءة — عرض التفاصيل'}
+                          </small>
+                          {n.expires_at && <span className="tag gold">{formatRemaining(n.expires_at)}</span>}
+                        </div>
+                        <div className="gap">
+                          {unread && (
+                            <button
+                              type="button"
+                              className="btn sm ghost"
+                              onClick={e => { e.stopPropagation(); onReadOne && onReadOne(n); }}
+                            >
+                              ✓ تمت القراءة
+                            </button>
+                          )}
+                          {(n.action_label || n.action_tab || n.action_type) && onAction && (
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={e => {
+                                e.stopPropagation();
+                                if (unread) onReadOne && onReadOne(n);
+                                onAction(n);
+                                onClose();
+                              }}
+                            >
+                              {n.action_label || 'تنفيذ'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <p style={{ textAlign: 'right' }}>{n.body}</p>
-                    <div className="row" style={{ padding: '4px 0 0', borderBottom: 0, width: '100%' }}>
-                      <small style={{ color: 'var(--blue)', fontWeight: 700 }}>
-                        {unread ? '● اضغط للقراءة' : '✓ مقروءة — عرض التفاصيل'}
-                      </small>
-                      {n.action_label && (
-                        <small style={{ color: 'var(--navy)', fontWeight: 700 }}>{n.action_label}</small>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
       </div>

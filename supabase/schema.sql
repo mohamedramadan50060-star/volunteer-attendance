@@ -141,8 +141,10 @@ create table notifications(
   action_type text,
   action_tab text,
   action_label text,
-  event_id uuid references events(id) on delete set null,
-  day_id uuid references event_days(id) on delete set null,
+  event_id uuid references events(id) on delete cascade,
+  day_id uuid references event_days(id) on delete cascade,
+  broadcast_id uuid references broadcast_logs(id) on delete cascade,
+  expires_at timestamptz,
   is_read boolean not null default false,
   read_at timestamptz,
   created_at timestamptz default now()
@@ -178,8 +180,22 @@ create table broadcast_logs(
   title text not null,
   body text not null,
   recipient_count int not null default 0,
+  expires_at timestamptz,
+  updated_at timestamptz default now(),
   created_at timestamptz default now()
 );
+
+create table broadcast_reactions(
+  broadcast_id uuid not null references broadcast_logs(id) on delete cascade,
+  user_id uuid not null references profiles(id) on delete cascade,
+  reaction text not null check (reaction in ('like', 'love', 'clap', 'fire', 'check')),
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  primary key(broadcast_id, user_id)
+);
+
+create index idx_broadcast_reactions_user_id on broadcast_reactions(user_id);
+create index idx_notifications_broadcast_id on notifications(broadcast_id);
 
 -- فهارس لتسريع الاستعلامات
 create index idx_attendance_member_id on attendance(member_id);
@@ -374,6 +390,9 @@ create policy rsvp_sel on event_rsvps for select to authenticated
   );
 create policy bl_sel on broadcast_logs for select to authenticated
   using (my_role() in ('head', 'high_board'));
+alter table broadcast_reactions enable row level security;
+create policy br_sel on broadcast_reactions for select to authenticated
+  using (my_role() is not null);
 
 create function log_audit(p_action text, p_target text default null, p_details text default null) returns void
 language plpgsql security definer set search_path=public as $$
@@ -1108,12 +1127,15 @@ end $$;
 
 create function my_notifications() returns table(
   id uuid, kind text, title text, body text, action_type text, action_tab text, action_label text,
-  event_id uuid, day_id uuid, is_read boolean, read_at timestamptz, created_at timestamptz
+  event_id uuid, day_id uuid, broadcast_id uuid, expires_at timestamptz, is_read boolean, read_at timestamptz, created_at timestamptz
 )
 language sql stable security definer set search_path=public as $$
   select n.id, n.kind, n.title, n.body, n.action_type, n.action_tab, n.action_label,
-         n.event_id, n.day_id, n.is_read, n.read_at, n.created_at
-  from notifications n where n.user_id = (select auth.uid()) order by n.created_at desc limit 60
+         n.event_id, n.day_id, n.broadcast_id, n.expires_at, n.is_read, n.read_at, n.created_at
+  from notifications n
+  where n.user_id = (select auth.uid())
+    and (n.expires_at is null or n.expires_at > now())
+  order by n.created_at desc limit 60
 $$;
 
 create function mark_notification_read(p_id uuid) returns void
@@ -1774,6 +1796,7 @@ begin
   if coalesce(my_role(), '') <> 'high_board' then raise exception 'غير مسموح'; end if;
   select name into v_name from events where id = p_id;
   if not found then raise exception 'الفاعلية غير موجودة'; end if;
+  delete from notifications where event_id = p_id or day_id in (select id from event_days where event_id = p_id);
   delete from events where id = p_id;
   perform log_audit('حذف فاعلية', v_name, null);
 end $$;
@@ -2041,7 +2064,7 @@ begin
   return jsonb_build_object('day', to_jsonb(v_day_row), 'summary', v_summary, 'members', v_members);
 end $$;
 
-create function send_broadcast(p_target text, p_title text, p_body text) returns jsonb
+create function send_broadcast(p_target text, p_title text, p_body text, p_expires_at timestamptz default null) returns jsonb
 language plpgsql security definer set search_path=public as $$
 declare
   v_role text := my_role(); v_comm text := my_committee(); v_sender_name text;
@@ -2052,6 +2075,7 @@ begin
   if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
   if length(v_title) < 2 then raise exception 'اكتب عنوان الرسالة الجماعية'; end if;
   if length(v_body) < 3 then raise exception 'اكتب نص الرسالة الجماعية'; end if;
+  if p_expires_at is not null and p_expires_at <= now() then raise exception 'وقت انتهاء الرسالة لازم يكون في المستقبل'; end if;
   if v_role = 'head' then
     if v_comm is null then raise exception 'حسابك غير مرتبط بلجنة'; end if;
     v_target := v_comm;
@@ -2059,23 +2083,151 @@ begin
     raise exception 'تحديد الفئة المستهدفة غير صحيح';
   end if;
   select name into v_sender_name from profiles where id = auth.uid();
-  insert into broadcast_logs(sender_id, sender_name, sender_role, target_scope, title, body, recipient_count)
-  values(auth.uid(), coalesce(v_sender_name, 'الإدارة'), v_role, v_target, v_title, v_body, 0) returning id into v_bid;
+  insert into broadcast_logs(sender_id, sender_name, sender_role, target_scope, title, body, recipient_count, expires_at, updated_at)
+  values(auth.uid(), coalesce(v_sender_name, 'الإدارة'), v_role, v_target, v_title, v_body, 0, p_expires_at, now()) returning id into v_bid;
   with rec as (
     select p.id, p.name, p.committee from profiles p where p.status = 'approved' and member_in_event(p.role, p.committee, v_target)
   ),
   ins as (
-    insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label, event_id)
+    insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label, event_id, broadcast_id, expires_at)
     select r.id, 'broadcast', '📢 ' || v_title,
       'أهلاً يا ' || coalesce(r.name, 'بطل') || ' 👋 (لجنة ' || coalesce(r.committee, 'الفريق') || ')' || E'\n\n' ||
       v_body || E'\n\n— ' || coalesce(v_sender_name, 'الإدارة') || ' (' || case when v_role = 'high_board' then 'High Board' else 'Head ' || coalesce(v_comm, '') end || ')',
-      'history', 'home', '🏠 فتح الرئيسية', null
+      'broadcast', 'home', '💬 عرض الرسالة والتفاعل', null, v_bid, p_expires_at
     from rec r returning id
   )
   select count(*) into v_cnt from ins;
   update broadcast_logs set recipient_count = v_cnt where id = v_bid;
   perform log_audit('إرسال رسالة جماعية', 'الفئة: ' || v_target, v_title || ' • المستلمون: ' || v_cnt::text);
   return jsonb_build_object('id', v_bid, 'count', v_cnt, 'target', v_target);
+end $$;
+
+create function update_broadcast(p_id uuid, p_title text, p_body text, p_expires_at timestamptz default null) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare
+  v_role text := my_role(); v_bl broadcast_logs;
+  v_title text := trim(coalesce(p_title, '')); v_body text := trim(coalesce(p_body, '')); v_updated_notifs int := 0;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  select * into v_bl from broadcast_logs where id = p_id;
+  if not found then raise exception 'الرسالة الجماعية غير موجودة'; end if;
+  if v_role = 'head' and v_bl.sender_id is distinct from auth.uid() then raise exception 'يمكنك تعديل رسائلك فقط'; end if;
+  if length(v_title) < 2 then raise exception 'اكتب عنوان الرسالة الجماعية'; end if;
+  if length(v_body) < 3 then raise exception 'اكتب نص الرسالة الجماعية'; end if;
+  update broadcast_logs set title = v_title, body = v_body, expires_at = p_expires_at, updated_at = now() where id = p_id;
+  update notifications n
+  set title = '📢 ' || v_title,
+      body = 'أهلاً يا ' || coalesce(p.name, 'بطل') || ' 👋 (لجنة ' || coalesce(p.committee, 'الفريق') || ')' || E'\n\n' ||
+             v_body || E'\n\n— ' || coalesce(v_bl.sender_name, 'الإدارة') ||
+             ' (' || case when v_bl.sender_role = 'high_board' then 'High Board' else 'Head ' || coalesce(v_bl.target_scope, '') end || ') (معدّلة)',
+      expires_at = p_expires_at
+  from profiles p where n.broadcast_id = p_id and p.id = n.user_id;
+  get diagnostics v_updated_notifs = row_count;
+  perform log_audit('تعديل رسالة جماعية', 'الفئة: ' || v_bl.target_scope, v_title || ' • حُدثت عند: ' || v_updated_notifs::text);
+  return jsonb_build_object('id', p_id, 'updated', v_updated_notifs);
+end $$;
+
+create function delete_broadcast(p_id uuid) returns void
+language plpgsql security definer set search_path=public as $$
+declare v_role text := my_role(); v_bl broadcast_logs;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  select * into v_bl from broadcast_logs where id = p_id;
+  if not found then raise exception 'الرسالة الجماعية غير موجودة'; end if;
+  if v_role = 'head' and v_bl.sender_id is distinct from auth.uid() then raise exception 'يمكنك حذف رسائلك فقط'; end if;
+  delete from broadcast_logs where id = p_id;
+  perform log_audit('حذف رسالة جماعية', 'الفئة: ' || v_bl.target_scope, v_bl.title);
+end $$;
+
+create function react_broadcast(p_broadcast_id uuid, p_reaction text default null) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare
+  v_role text := my_role(); v_comm text := my_committee(); v_bl broadcast_logs;
+  v_existing text; v_final text := null; v_counts jsonb;
+begin
+  if v_role is null then raise exception 'حسابك غير مفعل'; end if;
+  select * into v_bl from broadcast_logs where id = p_broadcast_id;
+  if not found then raise exception 'الرسالة غير موجودة'; end if;
+  if v_bl.expires_at is not null and v_bl.expires_at <= now() then raise exception 'انتهت مدة ظهور هذه الرسالة'; end if;
+  if not member_in_event(v_role, v_comm, v_bl.target_scope) and v_bl.sender_id is distinct from auth.uid() then raise exception 'غير مخصصة لك'; end if;
+  if p_reaction is not null and p_reaction not in ('like', 'love', 'clap', 'fire', 'check') then raise exception 'نوع التفاعل غير صحيح'; end if;
+  select reaction into v_existing from broadcast_reactions where broadcast_id = p_broadcast_id and user_id = auth.uid();
+  if p_reaction is null or p_reaction = v_existing then
+    delete from broadcast_reactions where broadcast_id = p_broadcast_id and user_id = auth.uid();
+  else
+    insert into broadcast_reactions(broadcast_id, user_id, reaction, updated_at) values(p_broadcast_id, auth.uid(), p_reaction, now())
+    on conflict (broadcast_id, user_id) do update set reaction = excluded.reaction, updated_at = now();
+    v_final := p_reaction;
+  end if;
+  update notifications set is_read = true, read_at = coalesce(read_at, now()) where broadcast_id = p_broadcast_id and user_id = auth.uid() and is_read = false;
+  select jsonb_build_object(
+    'like', count(*) filter (where reaction = 'like'), 'love', count(*) filter (where reaction = 'love'),
+    'clap', count(*) filter (where reaction = 'clap'), 'fire', count(*) filter (where reaction = 'fire'),
+    'check', count(*) filter (where reaction = 'check'), 'total', count(*)
+  ) into v_counts from broadcast_reactions where broadcast_id = p_broadcast_id;
+  return jsonb_build_object('my_reaction', v_final, 'reactions', v_counts);
+end $$;
+
+create function my_broadcasts() returns jsonb
+language sql stable security definer set search_path=public as $$
+  select coalesce(jsonb_agg(row_to_json(t)), '[]'::jsonb)
+  from (
+    select bl.id, bl.sender_name, bl.sender_role, bl.target_scope, bl.title, bl.body, bl.created_at, bl.updated_at, bl.expires_at,
+      (select br.reaction from broadcast_reactions br where br.broadcast_id = bl.id and br.user_id = (select auth.uid())) as my_reaction,
+      (select jsonb_build_object('like', count(*) filter (where r.reaction='like'), 'love', count(*) filter (where r.reaction='love'), 'clap', count(*) filter (where r.reaction='clap'), 'fire', count(*) filter (where r.reaction='fire'), 'check', count(*) filter (where r.reaction='check'), 'total', count(*)) from broadcast_reactions r where r.broadcast_id = bl.id) as reactions,
+      (select n.id from notifications n where n.broadcast_id = bl.id and n.user_id = (select auth.uid()) limit 1) as notification_id,
+      coalesce((select n.is_read from notifications n where n.broadcast_id = bl.id and n.user_id = (select auth.uid()) limit 1), true) as is_read
+    from broadcast_logs bl
+    where my_role() is not null and (bl.expires_at is null or bl.expires_at > now())
+      and (member_in_event(my_role(), my_committee(), bl.target_scope) or bl.sender_id = (select auth.uid()))
+    order by bl.created_at desc limit 20
+  ) t
+$$;
+
+create function staff_broadcasts() returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := my_committee();
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  return coalesce((
+    select jsonb_agg(row_to_json(t)) from (
+      select bl.id, bl.sender_id, bl.sender_name, bl.sender_role, bl.target_scope, bl.title, bl.body, bl.recipient_count,
+        bl.created_at, bl.updated_at, bl.expires_at, (bl.expires_at is not null and bl.expires_at <= now()) as is_expired,
+        (bl.sender_id = (select auth.uid()) or v_role = 'high_board') as can_edit,
+        (select count(*) from notifications n where n.broadcast_id = bl.id and n.is_read = true) as read_count,
+        (select jsonb_build_object('like', count(*) filter (where r.reaction='like'), 'love', count(*) filter (where r.reaction='love'), 'clap', count(*) filter (where r.reaction='clap'), 'fire', count(*) filter (where r.reaction='fire'), 'check', count(*) filter (where r.reaction='check'), 'total', count(*)) from broadcast_reactions r where r.broadcast_id = bl.id) as reactions
+      from broadcast_logs bl
+      where v_role = 'high_board' or bl.sender_id = (select auth.uid()) or bl.target_scope = v_comm
+      order by bl.created_at desc limit 40
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+create function broadcast_stats(p_broadcast_id uuid) returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := my_committee(); v_bl broadcast_logs; v_summary jsonb; v_members jsonb;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  select * into v_bl from broadcast_logs where id = p_broadcast_id;
+  if not found then raise exception 'الرسالة الجماعية غير موجودة'; end if;
+  if v_role = 'head' and v_bl.sender_id is distinct from auth.uid() and v_bl.target_scope <> coalesce(v_comm, '') then raise exception 'غير مسموح بعرض إحصائية لجنة أخرى'; end if;
+  with target_members as (
+    select p.id as member_id, p.name, p.national_id,
+      coalesce(p.committee, case when p.role = 'high_board' then 'High Board' else 'بدون لجنة' end) as committee,
+      p.faculty, p.year, p.whatsapp, br.reaction, br.updated_at as reacted_at, coalesce(n.is_read, false) as is_read, n.read_at
+    from profiles p
+    left join broadcast_reactions br on br.broadcast_id = p_broadcast_id and br.user_id = p.id
+    left join notifications n on n.broadcast_id = p_broadcast_id and n.user_id = p.id
+    where p.status = 'approved' and member_in_event(p.role, p.committee, v_bl.target_scope) and (v_role = 'high_board' or p.committee = v_comm)
+    order by case when br.reaction is not null then 0 else 1 end, br.updated_at desc nulls last, coalesce(n.is_read, false) desc, p.name asc
+  )
+  select jsonb_build_object(
+    'total', count(*), 'read', count(*) filter (where is_read), 'unread', count(*) filter (where not is_read),
+    'reacted', count(*) filter (where reaction is not null), 'none', count(*) filter (where reaction is null),
+    'like', count(*) filter (where reaction='like'), 'love', count(*) filter (where reaction='love'),
+    'clap', count(*) filter (where reaction='clap'), 'fire', count(*) filter (where reaction='fire'), 'check', count(*) filter (where reaction='check')
+  ), coalesce(jsonb_agg(to_jsonb(tm)), '[]'::jsonb) into v_summary, v_members from target_members tm;
+  return jsonb_build_object('broadcast', to_jsonb(v_bl), 'summary', v_summary, 'members', v_members);
 end $$;
 
 create function process_auto_event_messages() returns jsonb
@@ -2182,10 +2334,10 @@ begin
 
   if p_kind = 'broadcast' then
     return query
-    with latest_b as (select bl.title, bl.created_at from broadcast_logs bl where bl.sender_id = auth.uid() order by bl.created_at desc limit 1)
+    with latest_b as (select bl.id from broadcast_logs bl where bl.sender_id = auth.uid() order by bl.created_at desc limit 1)
     select distinct on (ps.endpoint) ps.endpoint, ps.p256dh, ps.auth, n.title, n.body, '/?notif=' || n.id::text
     from notifications n join push_subscriptions ps on ps.user_id = n.user_id cross join latest_b lb
-    where n.kind = 'broadcast' and n.title = '📢 ' || lb.title and n.created_at >= lb.created_at - interval '1 minute';
+    where n.broadcast_id = lb.id;
     return;
   end if;
 
@@ -2405,7 +2557,13 @@ revoke execute on function team_dashboard(date, date) from public, anon;
 revoke execute on function import_roster_batch(jsonb) from public, anon;
 revoke execute on function set_event_rsvp(uuid, text, text) from public, anon;
 revoke execute on function event_rsvp_list(uuid) from public, anon;
-revoke execute on function send_broadcast(text, text, text) from public, anon;
+revoke execute on function send_broadcast(text, text, text, timestamptz) from public, anon;
+revoke execute on function update_broadcast(uuid, text, text, timestamptz) from public, anon;
+revoke execute on function delete_broadcast(uuid) from public, anon;
+revoke execute on function react_broadcast(uuid, text) from public, anon;
+revoke execute on function my_broadcasts() from public, anon;
+revoke execute on function staff_broadcasts() from public, anon;
+revoke execute on function broadcast_stats(uuid) from public, anon;
 revoke execute on function process_auto_event_messages() from public, anon;
 revoke execute on function dispatch_event_message(text, uuid) from public, anon;
 
@@ -2415,7 +2573,13 @@ grant execute on function is_bootstrap_hb() to authenticated;
 grant execute on function import_roster_batch(jsonb) to authenticated;
 grant execute on function set_event_rsvp(uuid, text, text) to authenticated;
 grant execute on function event_rsvp_list(uuid) to authenticated;
-grant execute on function send_broadcast(text, text, text) to authenticated;
+grant execute on function send_broadcast(text, text, text, timestamptz) to authenticated;
+grant execute on function update_broadcast(uuid, text, text, timestamptz) to authenticated;
+grant execute on function delete_broadcast(uuid) to authenticated;
+grant execute on function react_broadcast(uuid, text) to authenticated;
+grant execute on function my_broadcasts() to authenticated;
+grant execute on function staff_broadcasts() to authenticated;
+grant execute on function broadcast_stats(uuid) to authenticated;
 grant execute on function process_auto_event_messages() to authenticated;
 grant execute on function dispatch_event_message(text, uuid) to authenticated;
 grant execute on function update_event(uuid, text, text, date, date, time, time, int, text, boolean, boolean) to authenticated;

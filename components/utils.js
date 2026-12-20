@@ -26,6 +26,30 @@ export const ST = {
   upcoming: 'قادم'
 };
 export const ACC_ST = { approved: 'مفعل', pending: 'معلق', rejected: 'مرفوض', unregistered: 'غير مسجل بالتطبيق' };
+export const REACTIONS = [
+  { key: 'like', emoji: '👍', label: 'أعجبني' },
+  { key: 'love', emoji: '❤️', label: 'أحببته' },
+  { key: 'clap', emoji: '👏', label: 'عاش' },
+  { key: 'fire', emoji: '🔥', label: 'حماس' },
+  { key: 'check', emoji: '✅', label: 'تم العلم' }
+];
+export const REACT_MAP = Object.fromEntries(REACTIONS.map(r => [r.key, r]));
+
+export const isNotExpired = iso => !iso || new Date(iso).getTime() > Date.now();
+
+export const formatRemaining = iso => {
+  if (!iso) return 'دائمة';
+  const diff = new Date(iso).getTime() - Date.now();
+  if (diff <= 0) return 'منتهية';
+  const mins = Math.ceil(diff / 60000);
+  if (mins < 60) return `باقي ${mins} د`;
+  const hrs = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (hrs < 24) return remM > 0 ? `باقي ${hrs} س ${remM} د` : `باقي ${hrs} ساعة`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return remH > 0 ? `باقي ${days} يوم ${remH} س` : `باقي ${days} يوم`;
+};
 
 export const pickVariant = (seedStr, options) => {
   let h = 0;
