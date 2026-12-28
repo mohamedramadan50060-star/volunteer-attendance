@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
 import { exportXlsx, readTableFile } from './excel';
-import { COMMS, dig, exportAuditExcel, exportRosterExcel, fmt, triggerPush } from './utils';
+import { ACC_ST, COMMS, dig, exportAuditExcel, exportRosterExcel, fmt, triggerPush } from './utils';
 import { MemberLine, Tag } from './ui';
 import { Icon } from './Icons';
 
-export function Admin({ say, onChanged, ask }) {
+export function Admin({ say, onChanged, ask, liveTick }) {
   const [sub, setSub] = useState('accounts');
   const [u, setU] = useState([]);
   const [reqs, setReqs] = useState([]);
@@ -20,17 +20,17 @@ export function Admin({ say, onChanged, ask }) {
     const [{ data: users }, { data: requests }, { data: rList }, { data: aLogs }] = await Promise.all([
       sb.from('profiles').select('*').order('status', { ascending: false }).order('created_at', { ascending: false }),
       sb.from('registration_requests').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
-      sb.from('roster').select('*').order('name'),
+      sb.rpc('roster_directory'),
       sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(120)
     ]);
     setU(users || []);
     setReqs(requests || []);
-    setRoster(rList || []);
+    setRoster(Array.isArray(rList) ? rList : []);
     setLogs(aLogs || []);
     onChanged && onChanged('high_board');
   }, [onChanged]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, liveTick]);
 
   const upProfile = async (x, patch) => {
     const nextRole = patch.role ?? x.role;
@@ -154,16 +154,19 @@ export function Admin({ say, onChanged, ask }) {
   };
 
   const deleteRoster = r => {
+    const hasAcc = r.account_status && r.account_status !== 'unregistered';
     ask({
       type: 'confirm',
       danger: true,
       title: `حذف ${r.name} من قاعدة البيانات (Roster)؟`,
-      body: `الرقم القومي: ${r.national_id}`,
-      confirmText: 'حذف من القاعدة',
+      body: hasAcc
+        ? `الرقم القومي: ${r.national_id} — العضو لديه حساب بالتطبيق وسيتم حذف بياناته وحسابه بالكامل ليتمكن من إعادة التسجيل من جديد إذا رغب.`
+        : `الرقم القومي: ${r.national_id}`,
+      confirmText: hasAcc ? 'حذف العضو وحسابه نهائياً' : 'حذف من القاعدة',
       onConfirm: async () => {
-        const { error } = await sb.rpc('delete_roster_member', { p_nid: r.national_id });
+        const { error } = await sb.rpc('delete_roster_member', { p_nid: r.national_id, p_force: !!hasAcc });
         if (error) return say(error.message);
-        say('تم الحذف من قاعدة البيانات');
+        say('تم الحذف بنجاح — ويمكنه الآن إعادة التسجيل من جديد إذا رغب ✅');
         load();
       }
     });
@@ -336,8 +339,15 @@ export function Admin({ say, onChanged, ask }) {
             />
             {filteredRoster.map(r => (
               <div className="row" key={r.national_id}>
-                <MemberLine m={r} extra={`قومي: ${r.national_id}`} />
+                <MemberLine
+                  m={r}
+                  extra={`قومي: ${r.national_id}${r.updated_at ? ' • آخر تحديث: ' + fmt(r.updated_at) : ''}`}
+                />
                 <div className="gap">
+                  <Tag
+                    s={r.account_status === 'approved' ? 'present' : r.account_status === 'pending' ? 'late' : 'absent'}
+                    text={ACC_ST[r.account_status] || 'غير مسجل'}
+                  />
                   <button
                     type="button"
                     className="btn sm ghost"

@@ -4,64 +4,115 @@ import { TEAM_COMMS, dig, triggerPush } from './utils';
 
 export function Auth({ say, onNeedRequest, onDone }) {
   const [m, setM] = useState('in');
-  const [f, setF] = useState({ email: '', pw: '', nid: '' });
+  const [f, setF] = useState({ email: '', pw: '', pw2: '', nid: '' });
   const [b, setB] = useState(false);
   const set = k => e => setF({ ...f, [k]: e.target.value });
 
   const go = async e => {
     e.preventDefault();
+    if (b) return;
     setB(true);
-    if (m === 'in') {
-      const { error } = await sb.auth.signInWithPassword({ email: f.email.trim(), password: f.pw });
-      if (error) say('الإيميل أو الباسورد غير صحيح');
-    } else {
-      const nid = dig(f.nid);
-      if (!/^\d{14}$/.test(nid)) { say('الرقم القومي لازم 14 رقم'); return setB(false); }
-      if (f.pw.length < 6) { say('الباسورد 6 أحرف على الأقل'); return setB(false); }
-      const { data, error } = await sb.auth.signUp({ email: f.email.trim(), password: f.pw });
-      if (error) { say(error.message); return setB(false); }
-      if (!data.session) {
-        say('تم إنشاء الحساب — تأكد من تفعيل الإيميل أو إطفاء Confirm email من إعدادات Supabase');
-      } else {
-        const r = await sb.rpc('register_profile', { p_nid: nid });
-        if (r.error) say(r.error.message);
-        else if (r.data === 'not_in_roster') {
-          onNeedRequest(nid);
-          await onDone();
+    try {
+      if (m === 'in') {
+        const { error } = await sb.auth.signInWithPassword({ email: f.email.trim(), password: f.pw });
+        if (error) say('الإيميل أو الباسورد غير صحيح — يمكنك استخدام "نسيت كلمة المرور؟"');
+      } else if (m === 'forgot') {
+        const nid = dig(f.nid);
+        const email = f.email.trim();
+        if (!email) { say('اكتب البريد الإلكتروني'); return; }
+        if (!/^\d{14}$/.test(nid)) { say('الرقم القومي لازم 14 رقم لتأكيد هويتك'); return; }
+        if (f.pw.length < 6) { say('كلمة المرور الجديدة لازم 6 أحرف على الأقل'); return; }
+        if (f.pw !== f.pw2) { say('كلمتا المرور غير متطابقتين'); return; }
+        const { error: resetErr } = await sb.rpc('reset_password_with_nid', {
+          p_email: email,
+          p_nid: nid,
+          p_new_password: f.pw
+        });
+        if (resetErr) { say(resetErr.message); return; }
+        say('تم تعيين كلمة المرور الجديدة بنجاح ✅ جاري تسجيل الدخول…');
+        const { error: signErr } = await sb.auth.signInWithPassword({ email, password: f.pw });
+        if (signErr) {
+          setM('in');
+          say('تم تغيير كلمة المرور ✅ يمكنك الآن تسجيل الدخول');
         } else {
           await onDone();
         }
+      } else {
+        const nid = dig(f.nid);
+        if (!/^\d{14}$/.test(nid)) { say('الرقم القومي لازم 14 رقم'); return; }
+        if (f.pw.length < 6) { say('الباسورد 6 أحرف على الأقل'); return; }
+        const { data, error } = await sb.auth.signUp({ email: f.email.trim(), password: f.pw });
+        if (error) {
+          const msgLow = (error.message || '').toLowerCase();
+          if (msgLow.includes('already registered') || msgLow.includes('exists')) {
+            say('هذا البريد الإلكتروني مسجل بالفعل — جرّب تسجيل الدخول أو اضغط "نسيت كلمة المرور؟"');
+          } else {
+            say(error.message);
+          }
+          return;
+        }
+        if (!data.session) {
+          say('تم إنشاء الحساب — تأكد من تفعيل الإيميل أو إطفاء Confirm email من إعدادات Supabase');
+        } else {
+          const r = await sb.rpc('register_profile', { p_nid: nid });
+          if (r.error) say(r.error.message);
+          else if (r.data === 'not_in_roster') {
+            onNeedRequest(nid);
+            await onDone();
+          } else {
+            await onDone();
+          }
+        }
       }
+    } finally {
+      setB(false);
     }
-    setB(false);
   };
 
   return (
     <form className="center card anim-up" onSubmit={go} style={{ padding: 22 }}>
       <img src="/logo.png" alt="شعار الفريق" className="logo-hero" />
       <h2 style={{ margin: '6px 0 14px', color: 'var(--navy)' }}>
-        {m === 'in' ? 'تسجيل الدخول' : 'إنشاء حساب جديد'}
+        {m === 'in' ? 'تسجيل الدخول' : m === 'forgot' ? 'إعادة تعيين كلمة المرور' : 'إنشاء حساب جديد'}
       </h2>
-      {m === 'up' && (
+      {(m === 'up' || m === 'forgot') && (
         <>
-          <label>الرقم القومي (14 رقم)</label>
-          <input inputMode="numeric" placeholder="مثال: 30105010201693" value={f.nid} onChange={set('nid')} />
+          <label>الرقم القومي (14 رقم {m === 'forgot' ? '— لتأكيد الحساب' : ''})</label>
+          <input inputMode="numeric" placeholder="مثال: 30105010201693" value={f.nid} onChange={set('nid')} required />
         </>
       )}
       <label>البريد الإلكتروني (Gmail)</label>
       <input type="email" placeholder="name@gmail.com" value={f.email} onChange={set('email')} required />
-      <label>كلمة المرور</label>
+      <label>{m === 'forgot' ? 'كلمة المرور الجديدة (6 أحرف فأكثر)' : 'كلمة المرور'}</label>
       <input type="password" placeholder="••••••••" value={f.pw} onChange={set('pw')} required />
+      {m === 'forgot' && (
+        <>
+          <label>تأكيد كلمة المرور الجديدة</label>
+          <input type="password" placeholder="••••••••" value={f.pw2} onChange={set('pw2')} required />
+        </>
+      )}
       <button type="submit" className="btn big" disabled={b}>
-        {b ? 'جاري التنفيذ…' : m === 'in' ? 'دخول' : 'إنشاء الحساب'}
+        {b ? 'جاري التنفيذ…' : m === 'in' ? 'دخول' : m === 'forgot' ? 'تأكيد الرقم القومي وحفظ كلمة المرور 🔑' : 'إنشاء الحساب'}
       </button>
+
+      {m === 'in' && (
+        <button
+          type="button"
+          className="btn ghost"
+          style={{ width: '100%', marginTop: 10 }}
+          onClick={() => setM('forgot')}
+        >
+          🔑 نسيت كلمة المرور؟ (استرجاع بالرقم القومي)
+        </button>
+      )}
+
       <button
         type="button"
         className="btn ghost"
-        style={{ width: '100%', marginTop: 10 }}
+        style={{ width: '100%', marginTop: 8 }}
         onClick={() => setM(m === 'in' ? 'up' : 'in')}
       >
-        {m === 'in' ? 'ليس لديك حساب؟ سجّل الآن' : 'لديك حساب بالفعل؟ تسجيل الدخول'}
+        {m === 'in' ? 'ليس لديك حساب؟ سجّل الآن' : 'العودة لتسجيل الدخول'}
       </button>
     </form>
   );

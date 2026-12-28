@@ -26,6 +26,12 @@ export const ST = {
   upcoming: 'قادم'
 };
 export const ACC_ST = { approved: 'مفعل', pending: 'معلق', rejected: 'مرفوض', unregistered: 'غير مسجل بالتطبيق' };
+export const isEvaluated = me => !!(me && me.role !== 'high_board' && me.committee !== 'High Board');
+
+export const AR_MONTH_NAMES = [
+  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
+];
 export const REACTIONS = [
   { key: 'like', emoji: '👍', label: 'أعجبني' },
   { key: 'love', emoji: '❤️', label: 'أحببته' },
@@ -143,7 +149,7 @@ export const buildMemberNotifications = (me, history = [], upcoming = [], existi
     (existingDb || []).some(n => n.kind === 'warning' && ((n.title || '').includes(String(cnt)) || toCairoDate(n.created_at) === td));
 
   const totalAbsent = history.filter(x => x.status === 'absent').length;
-  if (totalAbsent >= 3 && !hasDbWarning(totalAbsent)) {
+  if (isEvaluated(me) && totalAbsent >= 3 && !hasDbWarning(totalAbsent)) {
     list.push({
       id: `warn3_${totalAbsent}`,
       kind: 'warning',
@@ -195,7 +201,7 @@ export const buildMemberNotifications = (me, history = [], upcoming = [], existi
         day_id: x.day_id,
         time: x.day
       });
-    } else if (x.status === 'absent' && isEventEnded(x.day, x.end_time) && !hasDbToday('missed', x.event_id)) {
+    } else if (isEvaluated(me) && x.status === 'absent' && isEventEnded(x.day, x.end_time) && !hasDbToday('missed', x.event_id)) {
       const body = pickVariant(me.id + x.day_id + 'missed', [
         `مفتقدينك جداً يا ${name} 💙 غيابك عن «${x.event_name}» كان ملحوظ — وجودك في لجنة ${comm} مهم وبنستنى مشاركتك المرة الجاية!`,
         `يا ${firstName}، مكانك كان فاضي في «${x.event_name}»! لجنة ${comm} محتاجة دايماً طاقتك وحضورك، إن شاء الله نشوفك قريب 🌟`,
@@ -320,16 +326,74 @@ export const exportRsvpExcel = async (data, say) => {
 };
 
 export const exportRosterExcel = async (rows = [], say) => {
-  const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'رقم الواتساب'];
+  const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'رقم الواتساب', 'حالة الحساب', 'آخر تحديث'];
   const aoa = [
     ['قاعدة بيانات فريق المتطوعين (Roster)', `الإجمالي: ${rows.length}`],
+    ['تاريخ التصدير', fmt(new Date().toISOString())],
+    [],
+    cols,
+    ...rows.map(r => [
+      r.name || '',
+      r.national_id || '',
+      r.committee || 'بدون لجنة',
+      r.faculty || '',
+      r.year || '',
+      r.whatsapp || '',
+      r.account_status ? (ACC_ST[r.account_status] || r.account_status) : '—',
+      r.updated_at ? fmt(r.updated_at) : ''
+    ])
+  ];
+  await exportXlsx(`قاعدة-بيانات-المتطوعين-${today()}.xlsx`, 'قاعدة البيانات', aoa);
+  say && say('تم تصدير قاعدة البيانات بأحدث التحديثات على هيئة Excel ✅');
+};
+
+export const exportBirthdaysExcel = async (rows = [], say) => {
+  const cols = ['الاسم', 'اللجنة', 'تاريخ الميلاد', 'السن القادم', 'المتبقي', 'الكلية', 'الفرقة', 'الواتساب'];
+  const aoa = [
+    ['كشف أعياد ميلاد الأعضاء', `الإجمالي: ${rows.length}`],
     ['تاريخ التصدير', today()],
     [],
     cols,
-    ...rows.map(r => [r.name, r.national_id, r.committee || 'بدون لجنة', r.faculty || '', r.year || '', r.whatsapp || ''])
+    ...rows.map(r => [
+      r.name,
+      r.committee,
+      `${r.birth_day} ${AR_MONTH_NAMES[(r.birth_month || 1) - 1] || ''} (${r.birth_year})`,
+      r.age_turning,
+      r.days_until === 0 ? 'اليوم 🎂' : r.days_until === 1 ? 'غداً 🎁' : `بعد ${r.days_until} يوم`,
+      r.faculty || '',
+      r.year || '',
+      r.whatsapp || ''
+    ])
   ];
-  await exportXlsx(`قاعدة-بيانات-المتطوعين-${today()}.xlsx`, 'قاعدة البيانات', aoa);
-  say && say('تم تصدير قاعدة البيانات على هيئة Excel ✅');
+  await exportXlsx(`أعياد-ميلاد-الفريق-${today()}.xlsx`, 'أعياد الميلاد', aoa);
+  say && say('تم تصدير جدول أعياد الميلاد ✅');
+};
+
+const CMP_KIND_AR = { complaint: 'شكوى', suggestion: 'اقتراح' };
+const CMP_ST_AR = { new: 'جديدة', reviewed: 'تمت المراجعة', resolved: 'تم الحل' };
+
+export const exportComplaintsExcel = async (rows = [], say) => {
+  const cols = ['التاريخ', 'النوع', 'اللجنة', 'سرّي للـ HB فقط؟', 'العنوان', 'التفاصيل', 'الحالة', 'ملاحظة الإدارة', 'تمت المراجعة بواسطة', 'تاريخ المراجعة'];
+  const aoa = [
+    ['كشف الاقتراحات والشكاوي (مجهولة الهوية)', `الإجمالي: ${rows.length}`],
+    ['تاريخ التصدير', fmt(new Date().toISOString())],
+    [],
+    cols,
+    ...rows.map(c => [
+      fmt(c.created_at),
+      CMP_KIND_AR[c.kind] || c.kind,
+      c.committee || '',
+      c.hb_only ? 'نعم' : 'لا',
+      c.title || '',
+      c.body || '',
+      CMP_ST_AR[c.status] || c.status,
+      c.admin_note || '',
+      c.reviewed_by_name || '',
+      c.reviewed_at ? fmt(c.reviewed_at) : ''
+    ])
+  ];
+  await exportXlsx(`الاقتراحات-والشكاوي-${today()}.xlsx`, 'الشكاوي والاقتراحات', aoa);
+  say && say('تم تصدير كشف الاقتراحات والشكاوي ✅');
 };
 
 export const exportAuditExcel = async (logs = [], say) => {

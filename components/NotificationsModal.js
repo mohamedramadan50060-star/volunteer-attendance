@@ -36,7 +36,7 @@ const KIND_LABEL = {
   info: '🔔 إشعار'
 };
 
-export function NotificationsModal({ open, onClose, items, readIds, onReadOne, onMarkAllRead, onAction, initialNotifId, broadcasts = [], onReactBroadcast }) {
+export function NotificationsModal({ open, onClose, items, readIds, onReadOne, onMarkAllRead, onDeleteOne, onDeleteAll, onAction, initialNotifId, broadcasts = [], onReactBroadcast }) {
   const [selectedId, setSelectedId] = useState(null);
   const [flt, setFlt] = useState('all');
   const handledInitRef = useRef('');
@@ -90,6 +90,11 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
             <div className="gap">
               {!selected && unreadCount > 0 && (
                 <button type="button" className="btn sm ghost" onClick={onMarkAllRead}>تحديد الكل كمقروء</button>
+              )}
+              {!selected && items.length > 0 && onDeleteAll && (
+                <button type="button" className="btn sm red" onClick={() => onDeleteAll(false)}>
+                  <Icon name="trash" size={14} /> مسح الكل
+                </button>
               )}
               {selected && (
                 <button type="button" className="btn sm ghost" onClick={() => setSelectedId(null)}>← رجوع للقائمة</button>
@@ -154,6 +159,19 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
                     {selected.action_label || 'الانتقال للتنفيذ ←'}
                   </button>
                 )}
+                {onDeleteOne && (
+                  <button
+                    type="button"
+                    className="btn sm red"
+                    onClick={() => {
+                      const target = selected;
+                      setSelectedId(null);
+                      onDeleteOne(target);
+                    }}
+                  >
+                    <Icon name="trash" size={14} /> حذف
+                  </button>
+                )}
                 <button type="button" className="btn ghost" onClick={() => setSelectedId(null)}>
                   رجوع للرسائل
                 </button>
@@ -171,6 +189,11 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
                 <button type="button" className={'btn sm ' + (flt === 'broadcast' ? '' : 'ghost')} onClick={() => setFlt('broadcast')}>
                   الجماعية ({items.filter(x => x.kind === 'broadcast').length})
                 </button>
+                {items.some(n => isItemRead(n)) && onDeleteAll && (
+                  <button type="button" className="btn sm ghost" onClick={() => onDeleteAll(true)}>
+                    🧹 مسح المقروءة
+                  </button>
+                )}
               </div>
 
               <div className="notif-list">
@@ -228,6 +251,16 @@ export function NotificationsModal({ open, onClose, items, readIds, onReadOne, o
                               }}
                             >
                               {n.action_label || 'تنفيذ'}
+                            </button>
+                          )}
+                          {onDeleteOne && (
+                            <button
+                              type="button"
+                              className="btn sm red"
+                              title="حذف الإشعار"
+                              onClick={e => { e.stopPropagation(); onDeleteOne(n); }}
+                            >
+                              <Icon name="trash" size={14} />
                             </button>
                           )}
                         </div>

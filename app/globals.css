@@ -61,6 +61,14 @@ header {
   font-size: 0.62rem; min-width: 17px; height: 17px; padding: 0 4px;
   border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700;
 }
+.live-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
+  border-radius: 99px; font-size: 0.64rem; font-weight: 800;
+  background: #e3f6e8; color: #17653a; border: 1px solid #b5e7c4; white-space: nowrap;
+}
+.live-pill.off { background: #fde7e5; color: #b3261e; border-color: #f3b8b4; }
+.live-dot { width: 6px; height: 6px; border-radius: 50%; background: #1ea854; animation: pulseLogo 1.4s ease-in-out infinite; }
+.live-pill.off .live-dot { background: #d1382f; animation: none; }
 
 .notif-modal, .event-sheet-modal { max-width: 560px; max-height: 86vh; display: flex; flex-direction: column; }
 .notif-list, .sheet-list { overflow-y: auto; max-height: 64vh; padding-left: 2px; }

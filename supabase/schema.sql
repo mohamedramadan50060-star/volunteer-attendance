@@ -5,7 +5,8 @@ create table roster(
   year text,
   faculty text,
   whatsapp text,
-  committee text check (committee in ('OC','HR','Media','High Board'))
+  committee text check (committee in ('OC','HR','Media','High Board')),
+  updated_at timestamptz default now()
 );
 
 create table profiles(
@@ -18,6 +19,7 @@ create table profiles(
   committee text check (committee in ('OC','HR','Media','High Board')),
   role text not null default 'member' check (role in ('member','head','high_board')),
   status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  updated_at timestamptz default now(),
   created_at timestamptz default now()
 );
 
@@ -391,6 +393,34 @@ create policy rsvp_sel on event_rsvps for select to authenticated
 create policy bl_sel on broadcast_logs for select to authenticated
   using (my_role() in ('head', 'high_board'));
 alter table broadcast_reactions enable row level security;
+create table complaints(
+  id uuid primary key default gen_random_uuid(),
+  committee text not null,
+  hb_only boolean not null default false,
+  kind text not null default 'complaint' check (kind in ('complaint', 'suggestion')),
+  title text not null,
+  body text not null,
+  status text not null default 'new' check (status in ('new', 'reviewed', 'resolved')),
+  admin_note text,
+  reviewed_by_name text,
+  reviewed_at timestamptz,
+  created_at timestamptz default now()
+);
+
+create index idx_complaints_committee_created on complaints(committee, created_at desc);
+create index idx_complaints_status on complaints(status);
+
+alter table complaints enable row level security;
+create policy cmp_sel on complaints for select to authenticated
+  using (my_role() = 'high_board' or (my_role() = 'head' and committee = my_committee() and hb_only = false));
+create policy n_del on notifications for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+create function is_evaluated_member(p_role text, p_comm text) returns boolean
+language sql immutable set search_path=public as $$
+  select coalesce(p_role, 'member') <> 'high_board' and coalesce(p_comm, '') <> 'High Board'
+$$;
+
 create policy br_sel on broadcast_reactions for select to authenticated
   using (my_role() is not null);
 
@@ -409,6 +439,28 @@ begin
   insert into audit_logs(actor_id, actor_name, actor_role, actor_committee, action, target_name, target_committee, details)
   values(auth.uid(), coalesce(v_name, 'النظام الآلي'), coalesce(v_role, 'system'), v_comm, p_action, p_target, v_t_comm, p_details);
 end $$;
+
+create function touch_updated_at() returns trigger
+language plpgsql security definer set search_path=public as $$
+begin new.updated_at := now(); return new; end $$;
+create trigger t_roster_touch before update on roster for each row execute function touch_updated_at();
+
+create function sync_profile_to_roster() returns trigger
+language plpgsql security definer set search_path=public as $$
+begin
+  insert into roster(national_id, name, year, faculty, whatsapp, committee, updated_at)
+  values(new.national_id, new.name, nullif(trim(coalesce(new.year, '')), ''), nullif(trim(coalesce(new.faculty, '')), ''), nullif(trim(coalesce(new.whatsapp, '')), ''), new.committee, now())
+  on conflict (national_id) do update
+  set name = coalesce(nullif(trim(excluded.name), ''), roster.name),
+      year = coalesce(nullif(trim(excluded.year), ''), roster.year),
+      faculty = coalesce(nullif(trim(excluded.faculty), ''), roster.faculty),
+      whatsapp = coalesce(nullif(trim(excluded.whatsapp), ''), roster.whatsapp),
+      committee = coalesce(excluded.committee, roster.committee),
+      updated_at = now();
+  return new;
+end $$;
+create trigger t_profiles_touch before update on profiles for each row execute function touch_updated_at();
+create trigger t_profiles_sync_roster after insert or update on profiles for each row execute function sync_profile_to_roster();
 
 -- قفل الدور والحالة واللجنة والرقم القومي على التعديل المباشر لغير High Board
 create function guard_profile() returns trigger
@@ -2312,12 +2364,19 @@ declare
 begin
   if auth.uid() is null then raise exception 'غير مسموح'; end if;
 
-  if p_kind in ('new_registration', 'new_excuse', 'new_late') then
+  if p_kind in ('new_registration', 'new_excuse', 'new_late', 'new_complaint') then
     return query
     select distinct on (ps.endpoint) ps.endpoint, ps.p256dh, ps.auth, n.title, n.body, '/?notif=' || n.id::text
     from profiles p join push_subscriptions ps on ps.user_id = p.id
-    join lateral (select n1.id, n1.title, n1.body from notifications n1 where n1.user_id = p.id and n1.kind = 'request' order by n1.created_at desc limit 1) n on true
-    where p.status = 'approved' and (p.role = 'high_board' or (p_kind in ('new_excuse', 'new_late') and p.role = 'head' and p.committee = v_comm));
+    join lateral (
+      select n1.id, n1.title, n1.body from notifications n1
+      where n1.user_id = p.id and n1.kind = 'request' and n1.created_at >= now() - interval '2 minutes'
+        and ((p_kind = 'new_complaint' and (n1.action_tab = 'complaints' or n1.title like '%شكوى%' or n1.title like '%اقتراح%'))
+          or (p_kind = 'new_registration' and n1.action_tab = 'admin')
+          or (p_kind in ('new_excuse', 'new_late') and n1.action_tab = 'report'))
+      order by n1.created_at desc limit 1
+    ) n on true
+    where p.status = 'approved' and (p.role = 'high_board' or (p_kind in ('new_excuse', 'new_late', 'new_complaint') and p.role = 'head' and p.committee = v_comm));
     return;
   end if;
 
@@ -2505,6 +2564,155 @@ begin
   return coalesce(v_cnt, 0);
 end $$;
 
+create function delete_notification(p_id uuid) returns void
+language sql security definer set search_path=public as $$
+  delete from notifications where id = p_id and user_id = (select auth.uid())
+$$;
+
+create function delete_all_notifications(p_only_read boolean default false) returns int
+language plpgsql security definer set search_path=public as $$
+declare v_cnt int := 0;
+begin
+  if auth.uid() is null then raise exception 'غير مسموح'; end if;
+  delete from notifications where user_id = auth.uid() and (not p_only_read or is_read = true);
+  get diagnostics v_cnt = row_count;
+  return v_cnt;
+end $$;
+
+create function reset_password_with_nid(p_email text, p_nid text, p_new_password text) returns boolean
+language plpgsql security definer set search_path=public, extensions as $$
+declare v_email text := lower(trim(coalesce(p_email, ''))); v_nid text := trim(coalesce(p_nid, '')); v_uid uuid; v_match_name text;
+begin
+  if v_email = '' or v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'أدخل البريد الإلكتروني بشكل صحيح'; end if;
+  if v_nid !~ '^\d{14}$' then raise exception 'الرقم القومي لازم 14 رقم'; end if;
+  if length(coalesce(p_new_password, '')) < 6 then raise exception 'كلمة المرور الجديدة لازم 6 أحرف على الأقل'; end if;
+  select u.id into v_uid from auth.users u where lower(u.email) = v_email limit 1;
+  if v_uid is null then raise exception 'البريد الإلكتروني غير مسجل في النظام'; end if;
+  select p.name into v_match_name from profiles p where p.id = v_uid and p.national_id = v_nid;
+  if v_match_name is null then select rr.name into v_match_name from registration_requests rr where rr.id = v_uid and rr.national_id = v_nid; end if;
+  if v_match_name is null then raise exception 'الرقم القومي غير مطابق لهذا البريد الإلكتروني'; end if;
+  update auth.users set encrypted_password = extensions.crypt(p_new_password, extensions.gen_salt('bf', 10)), updated_at = now() where id = v_uid;
+  insert into audit_logs(actor_id, actor_name, actor_role, action, target_name, details)
+  values(v_uid, v_match_name, 'member', 'إعادة تعيين كلمة المرور', v_match_name, 'تم التحقق بالرقم القومي');
+  return true;
+end $$;
+
+create function cleanup_push_endpoints(p_endpoints text[]) returns void
+language plpgsql security definer set search_path=public as $$
+begin
+  if auth.uid() is null or p_endpoints is null or array_length(p_endpoints, 1) is null then return; end if;
+  delete from push_subscriptions where endpoint = any(p_endpoints);
+end $$;
+
+create function roster_directory() returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+begin
+  if coalesce(my_role(), '') <> 'high_board' then raise exception 'غير مسموح'; end if;
+  return coalesce((
+    select jsonb_agg(row_to_json(t)) from (
+      select r.national_id, coalesce(nullif(trim(p.name), ''), r.name) as name,
+        coalesce(nullif(trim(p.year), ''), r.year) as year, coalesce(nullif(trim(p.faculty), ''), r.faculty) as faculty,
+        coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(r.whatsapp), '')) as whatsapp,
+        coalesce(p.committee, r.committee) as committee, coalesce(p.role, 'member') as role,
+        case when p.id is null then 'unregistered' else p.status end as account_status,
+        greatest(coalesce(r.updated_at, r.created_at), coalesce(p.updated_at, p.created_at), r.created_at) as updated_at
+      from roster r left join profiles p on p.national_id = r.national_id order by coalesce(nullif(trim(p.name), ''), r.name) asc
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+create function team_birthdays() returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := case when my_role() = 'head' then my_committee() else null end; v_today date := (now() at time zone 'Africa/Cairo')::date; v_cur_year int := extract(year from v_today)::int;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  return coalesce((
+    select jsonb_agg(row_to_json(t)) from (
+      with parsed as (
+        select r.national_id, coalesce(nullif(trim(p.name), ''), r.name) as name, coalesce(p.committee, r.committee, 'بدون لجنة') as committee,
+          coalesce(p.role, 'member') as role, coalesce(nullif(trim(p.faculty), ''), r.faculty) as faculty,
+          coalesce(nullif(trim(p.year), ''), r.year) as year, coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(r.whatsapp), '')) as whatsapp,
+          (case when left(r.national_id, 1) = '2' then 1900 else 2000 end + substring(r.national_id, 2, 2)::int) as birth_year,
+          substring(r.national_id, 4, 2)::int as birth_month, substring(r.national_id, 6, 2)::int as birth_day
+        from roster r left join profiles p on p.national_id = r.national_id
+        where r.national_id ~ '^[23]\d{13}$' and substring(r.national_id, 4, 2)::int between 1 and 12 and substring(r.national_id, 6, 2)::int between 1 and 31
+          and (v_role = 'high_board' or coalesce(p.committee, r.committee) = v_comm)
+      ),
+      calc as (
+        select *, make_date(v_cur_year, birth_month, least(birth_day, extract(day from (date_trunc('month', make_date(v_cur_year, birth_month, 1)) + interval '1 month - 1 day'))::int)) as this_yr_bday from parsed
+      ),
+      upcoming as (
+        select *, case when this_yr_bday >= v_today then this_yr_bday else make_date(v_cur_year + 1, birth_month, least(birth_day, extract(day from (date_trunc('month', make_date(v_cur_year + 1, birth_month, 1)) + interval '1 month - 1 day'))::int)) end as next_bday from calc
+      )
+      select national_id, name, committee, role, faculty, year, whatsapp, birth_year, birth_month, birth_day,
+        next_bday::text as next_birthday, (next_bday - v_today)::int as days_until, (extract(year from next_bday)::int - birth_year) as age_turning
+      from upcoming order by (next_bday - v_today) asc, birth_month asc, birth_day asc, name asc
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+create function submit_complaint(p_kind text, p_title text, p_body text, p_hb_only boolean default false) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := coalesce(my_committee(), 'عام'); v_kind text := case when p_kind = 'suggestion' then 'suggestion' else 'complaint' end; v_title text := trim(coalesce(p_title, '')); v_body text := trim(coalesce(p_body, '')); v_hb_only boolean := coalesce(p_hb_only, false); v_id uuid; v_lbl text;
+begin
+  if v_role is null then raise exception 'حسابك غير مفعل'; end if;
+  if length(v_title) < 3 then raise exception 'اكتب عنواناً واضحاً (3 أحرف على الأقل)'; end if;
+  if length(v_body) < 5 then raise exception 'اكتب التفاصيل بوضوح (5 أحرف على الأقل)'; end if;
+  insert into complaints(committee, hb_only, kind, title, body, status) values(v_comm, v_hb_only, v_kind, v_title, v_body, 'new') returning id into v_id;
+  v_lbl := case when v_kind = 'suggestion' then '💡 اقتراح جديد' else '📩 شكوى جديدة' end;
+  insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label)
+  select p.id, 'request', v_lbl || ' (مجهول الهوية) — لجنة ' || v_comm,
+    'ورد ' || case when v_kind = 'suggestion' then 'اقتراح' else 'شكوى مجهولة الهوية' end || ' من لجنة ' || v_comm || ': «' || v_title || '»' || E'\n\nافتح تبويب الاقتراحات والشكاوي للمراجعة والرد.',
+    'complaints', 'complaints', '📩 فتح الاقتراحات والشكاوي'
+  from profiles p where p.status = 'approved' and (p.role = 'high_board' or (not v_hb_only and p.role = 'head' and p.committee = v_comm));
+  return v_id;
+end $$;
+
+create function list_complaints() returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := my_committee();
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  return coalesce((
+    select jsonb_agg(row_to_json(t)) from (
+      select id, committee, hb_only, kind, title, body, status, admin_note, reviewed_by_name, reviewed_at, created_at
+      from complaints where v_role = 'high_board' or (v_role = 'head' and committee = v_comm and hb_only = false)
+      order by case status when 'new' then 0 when 'reviewed' then 1 else 2 end, created_at desc
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+create function check_my_complaints(p_ids uuid[]) returns jsonb
+language sql stable security definer set search_path=public as $$
+  select coalesce((select jsonb_agg(row_to_json(t)) from (select id, committee, hb_only, kind, title, body, status, admin_note, reviewed_at, created_at from complaints where my_role() is not null and id = any(coalesce(p_ids, array[]::uuid[])) order by created_at desc) t), '[]'::jsonb)
+$$;
+
+create function update_complaint_status(p_id uuid, p_status text, p_admin_note text default null) returns void
+language plpgsql security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := my_committee(); v_cmp complaints; v_actor text;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  if p_status not in ('new', 'reviewed', 'resolved') then raise exception 'حالة غير صحيحة'; end if;
+  select * into v_cmp from complaints where id = p_id;
+  if not found then raise exception 'السجل غير موجود'; end if;
+  if v_role = 'head' and (v_cmp.committee is distinct from v_comm or v_cmp.hb_only) then raise exception 'غير مسموح بتعديل شكوى لجنة أخرى'; end if;
+  select name into v_actor from profiles where id = auth.uid();
+  update complaints set status = p_status, admin_note = coalesce(nullif(trim(coalesce(p_admin_note, '')), ''), admin_note), reviewed_by_name = coalesce(v_actor, 'الإدارة'), reviewed_at = now() where id = p_id;
+  perform log_audit(case p_status when 'reviewed' then 'مراجعة شكوى/اقتراح' when 'resolved' then 'حل شكوى/اقتراح' else 'إعادة فتح شكوى' end, 'لجنة ' || v_cmp.committee, v_cmp.title);
+end $$;
+
+create function delete_complaint(p_id uuid) returns void
+language plpgsql security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := my_committee(); v_cmp complaints;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  select * into v_cmp from complaints where id = p_id;
+  if not found then raise exception 'السجل غير موجود'; end if;
+  if v_role = 'head' and (v_cmp.committee is distinct from v_comm or v_cmp.hb_only) then raise exception 'غير مسموح بمسح شكوى لجنة أخرى'; end if;
+  delete from complaints where id = p_id;
+  perform log_audit('مسح شكوى/اقتراح', 'لجنة ' || v_cmp.committee, v_cmp.title);
+end $$;
+
 -- سحب صلاحية الاستدعاء المباشر من الزوار (anon) ومنحها للمسجلين فقط
 create index if not exists idx_broadcast_logs_sender_id on broadcast_logs(sender_id);
 create index if not exists idx_event_dispatches_sent_by on event_dispatches(sent_by);
@@ -2547,7 +2755,22 @@ revoke execute on function delete_event(uuid) from public, anon;
 revoke execute on function bulk_manual_attendance(uuid, uuid[], text) from public, anon;
 revoke execute on function delete_attendance(uuid, uuid) from public, anon;
 revoke execute on function upsert_roster_member(text, text, text, text, text, text) from public, anon;
-revoke execute on function delete_roster_member(text) from public, anon;
+revoke execute on function delete_roster_member(text, boolean) from public, anon;
+revoke execute on function is_evaluated_member(text, text) from public, anon;
+revoke execute on function touch_updated_at() from public, anon, authenticated;
+revoke execute on function sync_profile_to_roster() from public, anon, authenticated;
+revoke execute on function delete_notification(uuid) from public, anon;
+revoke execute on function delete_all_notifications(boolean) from public, anon;
+revoke execute on function cleanup_push_endpoints(text[]) from public, anon;
+revoke execute on function roster_directory() from public, anon;
+revoke execute on function team_birthdays() from public, anon;
+revoke execute on function submit_complaint(text, text, text, boolean) from public, anon;
+revoke execute on function list_complaints() from public, anon;
+revoke execute on function check_my_complaints(uuid[]) from public, anon;
+revoke execute on function update_complaint_status(uuid, text, text) from public, anon;
+revoke execute on function delete_complaint(uuid) from public, anon;
+revoke execute on function reset_password_with_nid(text, text, text) from public;
+grant execute on function reset_password_with_nid(text, text, text) to anon, authenticated;
 revoke execute on function admin_update_profile(uuid, text, text, text) from public, anon;
 revoke execute on function admin_delete_profile(uuid) from public, anon;
 revoke execute on function save_push_subscription(text, text, text, text) from public, anon;
@@ -2587,7 +2810,18 @@ grant execute on function delete_event(uuid) to authenticated;
 grant execute on function bulk_manual_attendance(uuid, uuid[], text) to authenticated;
 grant execute on function delete_attendance(uuid, uuid) to authenticated;
 grant execute on function upsert_roster_member(text, text, text, text, text, text) to authenticated;
-grant execute on function delete_roster_member(text) to authenticated;
+grant execute on function delete_roster_member(text, boolean) to authenticated;
+grant execute on function is_evaluated_member(text, text) to authenticated;
+grant execute on function delete_notification(uuid) to authenticated;
+grant execute on function delete_all_notifications(boolean) to authenticated;
+grant execute on function cleanup_push_endpoints(text[]) to authenticated;
+grant execute on function roster_directory() to authenticated;
+grant execute on function team_birthdays() to authenticated;
+grant execute on function submit_complaint(text, text, text, boolean) to authenticated;
+grant execute on function list_complaints() to authenticated;
+grant execute on function check_my_complaints(uuid[]) to authenticated;
+grant execute on function update_complaint_status(uuid, text, text) to authenticated;
+grant execute on function delete_complaint(uuid) to authenticated;
 grant execute on function admin_update_profile(uuid, text, text, text) to authenticated;
 grant execute on function admin_delete_profile(uuid) to authenticated;
 grant execute on function save_push_subscription(text, text, text, text) to authenticated;

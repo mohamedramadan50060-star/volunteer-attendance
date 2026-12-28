@@ -52,7 +52,8 @@ async function runCron(req) {
             if (!msg) return;
             await sendNotification(
               { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-              JSON.stringify({ title: msg.title, body: msg.body, url: `/?notif=${msg.id}` })
+              JSON.stringify({ title: msg.title, body: msg.body, url: `/?notif=${msg.id}`, tag: `notif-${msg.id}` }),
+              { TTL: 86400, urgency: 'high' }
             );
             pushSent++;
           })

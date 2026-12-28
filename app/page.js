@@ -10,6 +10,8 @@ import { Dashboard } from '../components/DashboardTab';
 import { Events } from '../components/EventsTab';
 import { Report } from '../components/ReportTab';
 import { Admin } from '../components/AdminTab';
+import { Birthdays } from '../components/BirthdaysTab';
+import { Complaints } from '../components/ComplaintsTab';
 import { Me } from '../components/MeTab';
 import { IdCardModal } from '../components/IdCardModal';
 import { SideDrawer } from '../components/SideDrawer';
@@ -22,12 +24,16 @@ export default function App() {
   const [req, setReq] = useState(null);
   const [pendingNid, setPendingNid] = useState('');
   const [alerts, setAlerts] = useState(0);
+  const [complaintAlerts, setComplaintAlerts] = useState(0);
+  const [bdaySoon, setBdaySoon] = useState([]);
   const [histData, setHistData] = useState([]);
   const [upData, setUpData] = useState([]);
   const [broadcasts, setBroadcasts] = useState([]);
   const [dbNotifs, setDbNotifs] = useState([]);
   const [focusDayId, setFocusDayId] = useState('');
   const [tick, setTick] = useState(0);
+  const [liveTick, setLiveTick] = useState(0);
+  const [liveConnected, setLiveConnected] = useState(false);
   const [tab, setTab] = useState('home');
   const [msg, setMsg] = useState('');
   const [modal, setModal] = useState(null);
@@ -36,6 +42,7 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [initialNotifId, setInitialNotifId] = useState(null);
   const [readIds, setReadIds] = useState([]);
+  const [dismissedIds, setDismissedIds] = useState([]);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [notifState, setNotifState] = useState('default');
@@ -114,6 +121,8 @@ export default function App() {
       else sessionStorage.setItem('va_splashed', '1');
       const saved = JSON.parse(localStorage.getItem('va_read_notifs') || '[]');
       if (Array.isArray(saved)) setReadIds(saved);
+      const dis = JSON.parse(localStorage.getItem('va_dismissed_notifs') || '[]');
+      if (Array.isArray(dis)) setDismissedIds(dis);
     } catch {}
 
     if ('serviceWorker' in navigator) {
@@ -238,6 +247,22 @@ export default function App() {
   };
 
   const loadAlerts = useCallback(async role => {
+    if (role !== 'high_board' && role !== 'head') {
+      setAlerts(0);
+      setComplaintAlerts(0);
+      setBdaySoon([]);
+      return;
+    }
+    try {
+      const [{ count: cCount }, { data: bdays }] = await Promise.all([
+        sb.from('complaints').select('*', { count: 'exact', head: true }).eq('status', 'new'),
+        sb.rpc('team_birthdays')
+      ]);
+      setComplaintAlerts(cCount || 0);
+      if (Array.isArray(bdays)) {
+        setBdaySoon(bdays.filter(b => b.days_until === 0 || b.days_until === 1));
+      }
+    } catch {}
     if (role !== 'high_board') return setAlerts(0);
     const [{ count: rCount }, { count: pCount }, { count: eCount }, { count: lCount }] = await Promise.all([
       sb.from('registration_requests').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
@@ -366,14 +391,56 @@ export default function App() {
   const notifications = useMemo(() => {
     if (!approved) return [];
     const activeDb = dbNotifs.filter(n => isNotExpired(n.expires_at));
-    const local = buildMemberNotifications(me, histData, upData, activeDb);
+    const local = buildMemberNotifications(me, histData, upData, activeDb)
+      .filter(n => !dismissedIds.includes(n.id));
     return [...activeDb, ...local];
-  }, [approved, me, histData, upData, dbNotifs, tick]);
+  }, [approved, me, histData, upData, dbNotifs, dismissedIds, tick]);
 
   const unreadCount = useMemo(
     () => notifications.filter(n => !n.is_read && !readIds.includes(n.id)).length,
     [notifications, readIds]
   );
+
+  useEffect(() => {
+    if (!approved || !me?.id || isOffline) {
+      setLiveConnected(false);
+      return;
+    }
+    let timerId = null;
+    const triggerRefresh = () => {
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(() => {
+        setLiveTick(t => t + 1);
+        loadAlerts(me.role);
+        sb.rpc('my_notifications').then(({ data }) => {
+          if (data) setDbNotifs(applyReadOverlay(data));
+        });
+        sb.rpc('my_broadcasts').then(({ data: bs }) => {
+          if (Array.isArray(bs)) setBroadcasts(bs);
+        });
+      }, 350);
+    };
+
+    const ch = sb.channel('va-live-sync-' + me.id);
+    const liveTables = [
+      'notifications', 'broadcast_logs', 'broadcast_reactions',
+      'events', 'event_days', 'attendance', 'excused',
+      'excuse_requests', 'late_requests', 'registration_requests',
+      'profiles', 'roster', 'event_rsvps', 'complaints'
+    ];
+    for (const tbl of liveTables) {
+      ch.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, triggerRefresh);
+    }
+    ch.subscribe(status => {
+      setLiveConnected(status === 'SUBSCRIBED');
+    });
+
+    return () => {
+      if (timerId) clearTimeout(timerId);
+      sb.removeChannel(ch);
+      setLiveConnected(false);
+    };
+  }, [approved, me?.id, me?.role, isOffline, applyReadOverlay, loadAlerts]);
 
   useEffect(() => {
     if (!approved || typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
@@ -424,6 +491,44 @@ export default function App() {
     sb.rpc('mark_all_notifications_read').then(() => {}, () => {});
     try { localStorage.setItem('va_read_notifs', JSON.stringify(ids.slice(-250))); } catch {}
   }, [readIds, notifications]);
+
+  const handleDeleteNotif = useCallback(n => {
+    if (!n) return;
+    if (n.fromDb) {
+      pendingReadIdsRef.current.delete(n.id);
+      setDbNotifs(prev => prev.filter(x => x.id !== n.id));
+      sb.rpc('delete_notification', { p_id: n.id }).then(() => {}, () => {});
+    } else {
+      setDismissedIds(prev => {
+        if (prev.includes(n.id)) return prev;
+        const next = [...prev, n.id].slice(-250);
+        try { localStorage.setItem('va_dismissed_notifs', JSON.stringify(next)); } catch {}
+        return next;
+      });
+    }
+    say('تم حذف الإشعار');
+  }, [say]);
+
+  const handleDeleteAllNotifs = useCallback(onlyRead => {
+    const targets = onlyRead
+      ? notifications.filter(n => n.is_read || readIds.includes(n.id))
+      : notifications;
+    if (targets.length === 0) return;
+
+    const targetIds = new Set(targets.map(n => n.id));
+    setDbNotifs(prev => prev.filter(x => !targetIds.has(x.id)));
+
+    const localIds = targets.filter(n => !n.fromDb).map(n => n.id);
+    if (localIds.length > 0) {
+      setDismissedIds(prev => {
+        const next = Array.from(new Set([...prev, ...localIds])).slice(-250);
+        try { localStorage.setItem('va_dismissed_notifs', JSON.stringify(next)); } catch {}
+        return next;
+      });
+    }
+    sb.rpc('delete_all_notifications', { p_only_read: !!onlyRead }).then(() => {}, () => {});
+    say(onlyRead ? 'تم مسح الإشعارات المقروءة 🧹' : 'تم حذف جميع الإشعارات 🗑️');
+  }, [notifications, readIds, say]);
 
   const handleReactBroadcast = useCallback(async (broadcastId, reactionKey, linkedNotifId = null) => {
     if (!broadcastId) return;
@@ -481,6 +586,8 @@ export default function App() {
     const isStaff = !!(me && me.status === 'approved' && me.role !== 'member');
     const isHb = !!(me && me.status === 'approved' && me.role === 'high_board');
     if (n.action_tab === 'admin' && isHb) setTab('admin');
+    else if (n.action_tab === 'complaints') setTab('complaints');
+    else if (n.action_tab === 'birthdays' && isStaff) setTab('birthdays');
     else if (n.action_tab === 'report' && isStaff) {
       if (n.day_id) setFocusDayId(n.day_id);
       setTab('report');
@@ -544,9 +651,16 @@ export default function App() {
   const allTabs = approved ? [
     ['home', 'home', 'الرئيسية'],
     ...(staff ? [['dash', 'dash', 'الداشبورد'], ['events', 'events', 'الفاعليات'], ['report', 'report', 'الحضور']] : []),
+    ['complaints', 'chat', 'الشكاوي', staff ? complaintAlerts : 0],
+    ...(staff ? [['birthdays', 'cake', 'أعياد الميلاد', bdaySoon.length]] : []),
     ...(hb ? [['admin', 'admin', 'الإدارة', alerts]] : []),
     ['me', 'me', 'حسابي']
   ] : [];
+  const navTabs = allTabs.filter(([k]) => {
+    if (k === 'birthdays') return false;
+    if (hb && k === 'me') return false;
+    return true;
+  });
 
   let body;
   if (s === undefined || (s && me === null)) {
@@ -607,6 +721,7 @@ export default function App() {
             me={me}
             alerts={alerts}
             onGoAdmin={() => setTab('admin')}
+            onGoTab={setTab}
             ask={ask}
             onOpenCard={() => setShowCard(true)}
             onData={onHomeData}
@@ -617,16 +732,20 @@ export default function App() {
             dataLoadedAt={dataLoadedAt}
             autoScanTick={autoScanTick}
             onReactBroadcast={handleReactBroadcast}
+            liveTick={liveTick}
+            bdaySoon={bdaySoon}
           />
         )}
-        {tab === 'dash' && staff && <Dashboard say={say} me={me} ask={ask} onGoAdmin={() => setTab('admin')} />}
-        {tab === 'events' && staff && <Events say={say} me={me} ask={ask} />}
-        {tab === 'report' && staff && <Report say={say} me={me} ask={ask} focusDayId={focusDayId} />}
-        {tab === 'admin' && hb && <Admin say={say} onChanged={loadAlerts} ask={ask} />}
+        {tab === 'dash' && staff && <Dashboard say={say} me={me} ask={ask} onGoAdmin={() => setTab('admin')} onGoTab={setTab} liveTick={liveTick} />}
+        {tab === 'events' && staff && <Events say={say} me={me} ask={ask} liveTick={liveTick} />}
+        {tab === 'report' && staff && <Report say={say} me={me} ask={ask} focusDayId={focusDayId} liveTick={liveTick} />}
+        {tab === 'complaints' && <Complaints say={say} me={me} ask={ask} liveTick={liveTick} />}
+        {tab === 'birthdays' && staff && <Birthdays say={say} me={me} liveTick={liveTick} />}
+        {tab === 'admin' && hb && <Admin say={say} onChanged={loadAlerts} ask={ask} liveTick={liveTick} />}
         {tab === 'me' && <Me me={me} say={say} reload={() => load(s)} out={out} />}
       </main>
       <nav>
-        {allTabs.map(([k, ic, t, b]) => (
+        {navTabs.map(([k, ic, t, b]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
             {b > 0 && <span className="badge">{b}</span>}
             <Icon name={ic} size={18} />
@@ -652,6 +771,10 @@ export default function App() {
       </div>
       {approved && (
         <div className="gap" style={{ flexWrap: 'nowrap' }}>
+          <span className={'live-pill ' + (isOffline || !liveConnected ? 'off' : '')} title={liveConnected ? 'متصل بالتحديث التفاعلي اللحظي' : 'تحديث تلقائي'}>
+            <i className="live-dot" />
+            {isOffline ? 'أوفلاين' : liveConnected ? 'مباشر' : 'متصل'}
+          </span>
           <button
             type="button"
             className="icon-btn bell-btn"
@@ -693,6 +816,8 @@ export default function App() {
       readIds={readIds}
       onReadOne={handleReadNotif}
       onMarkAllRead={markAllRead}
+      onDeleteOne={handleDeleteNotif}
+      onDeleteAll={handleDeleteAllNotifs}
       onAction={handleNotifAction}
       initialNotifId={initialNotifId}
       broadcasts={broadcasts}

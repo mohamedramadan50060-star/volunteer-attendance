@@ -63,7 +63,7 @@ const emptyForm = (hb, comm) => ({
   cert: false
 });
 
-export function Events({ say, me, ask }) {
+export function Events({ say, me, ask, liveTick }) {
   const hb = me.role === 'high_board';
   const [f, setF] = useState(() => emptyForm(hb, me.committee));
   const [editingId, setEditingId] = useState(null);
@@ -86,7 +86,7 @@ export function Events({ say, me, ask }) {
       });
   }, [hb, me.committee]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, liveTick]);
 
   const submit = async e => {
     e.preventDefault();

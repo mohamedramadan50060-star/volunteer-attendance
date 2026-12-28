@@ -30,7 +30,7 @@ const toLocalDatetimeInput = iso => {
   return local.toISOString().slice(0, 16);
 };
 
-export function Dashboard({ say, me, ask, onGoAdmin }) {
+export function Dashboard({ say, me, ask, onGoAdmin, onGoTab, liveTick }) {
   const [d, setD] = useState(null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(today());
@@ -62,7 +62,7 @@ export function Dashboard({ say, me, ask, onGoAdmin }) {
     });
   }, [from, to, say]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, liveTick]);
 
   const setPreset = (fVal, tVal) => {
     setFrom(fVal);
@@ -242,25 +242,34 @@ export function Dashboard({ say, me, ask, onGoAdmin }) {
       <div className="card hero-dash">
         <div className="row" style={{ padding: 0, borderBottom: 0 }}>
           <div>
-            <h3 style={{ margin: 0 }}>{hb ? 'داشبورد الفريق بالكامل' : `داشبورد لجنة ${me.committee || '—'}`}</h3>
-            <small>{hb ? 'كل اللجان والفاعليات والنقاط والساعات' : `مقيد ببيانات أعضاء لجنة ${me.committee || '—'} فقط`}</small>
+            <h3 style={{ margin: 0 }}>{hb ? 'داشبورد تقييم الفريق بالكامل' : `داشبورد لجنة ${me.committee || '—'}`}</h3>
+            <small>
+              {hb
+                ? `تقييم اللجان الأساسية والهيدات فقط (بدون High Board — ${s.supervisors_count || 0} مشرف)`
+                : `مقيد ببيانات أعضاء لجنة ${me.committee || '—'} فقط`}
+            </small>
           </div>
           <Ring pct={totalRate} label="الالتزام" />
         </div>
       </div>
 
-      {hb && (s.pending_requests > 0 || s.pending_accounts > 0 || s.pending_excuses > 0 || s.pending_late > 0) && (
+      {(s.pending_complaints > 0 || (hb && (s.pending_requests > 0 || s.pending_accounts > 0 || s.pending_excuses > 0 || s.pending_late > 0))) && (
         <div className="card warn row">
           <div className="gap">
             <Icon name="bell" />
             <div>
               <b>تنبيهات الإدارة</b>
               <small>
-                {s.pending_requests || 0} انضمام • {s.pending_accounts || 0} حساب • {s.pending_excuses || 0} عذر • {s.pending_late || 0} دخول متأخر
+                {hb ? `${s.pending_requests || 0} انضمام • ${s.pending_accounts || 0} حساب • ${s.pending_excuses || 0} عذر • ${s.pending_late || 0} دخول متأخر • ` : ''}
+                {s.pending_complaints || 0} شكوى/اقتراح جديد
               </small>
             </div>
           </div>
-          <button className="btn sm" onClick={onGoAdmin}>الإدارة</button>
+          <div className="gap">
+            {hb && <button className="btn sm" onClick={onGoAdmin}>الإدارة</button>}
+            {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('complaints')}>الشكاوي</button>}
+            {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('birthdays')}>🎂 أعياد الميلاد</button>}
+          </div>
         </div>
       )}
 

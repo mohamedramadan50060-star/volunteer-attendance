@@ -46,14 +46,14 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
     if (onData) onData(list, upList, bcList);
   }, [onData, dataLoadedAt]);
 
-  useEffect(() => { load(false); }, [load]);
+  useEffect(() => { load(liveTick > 0); }, [load, liveTick]);
 
   const activeBc = bc.filter(b => isNotExpired(b.expires_at));
-
+  const evaluated = isEvaluated(me);
   const att = h.filter(x => x.status === 'present' || x.status === 'late').length;
-  const totalAbsent = h.filter(x => x.status === 'absent').length;
+  const totalAbsent = evaluated ? h.filter(x => x.status === 'absent').length : 0;
   const totalHrs = h.reduce((acc, x) => acc + Number(x.hours || 0), 0).toFixed(1);
-  const totalPts = h.reduce((acc, x) => acc + Number(x.points || 0), 0);
+  const totalPts = evaluated ? h.reduce((acc, x) => acc + Number(x.points || 0), 0) : 0;
   const tier = getTier(totalPts);
 
   const td = today();
@@ -111,7 +111,22 @@ export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOf
         </div>
       )}
 
-      {totalAbsent >= 3 && (
+      {bdaySoon.length > 0 && me.role !== 'member' && (
+        <div className="card warn row">
+          <div className="gap">
+            <Icon name="cake" />
+            <div>
+              <b>🎂 أعياد ميلاد قريبة ({bdaySoon.length})</b>
+              <small>
+                {bdaySoon.slice(0, 3).map(b => `${b.name} (${b.days_until === 0 ? 'اليوم 🎉' : 'بكرة 🎁'})`).join(' • ')}
+              </small>
+            </div>
+          </div>
+          {onGoTab && <button className="btn sm" onClick={() => onGoTab('birthdays')}>عرض</button>}
+        </div>
+      )}
+
+      {evaluated && totalAbsent >= 3 && (
         <div className="card danger-soft">
           <b className="gap" style={{ color: '#9e1c15' }}>
             <Icon name="alert" /> تنبيه هام يا {firstName}

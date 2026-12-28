@@ -56,7 +56,7 @@ function CardScanner({ day, kind, say, onScanned, onClose }) {
   );
 }
 
-export function Report({ say, me, ask, focusDayId }) {
+export function Report({ say, me, ask, focusDayId, liveTick }) {
   const [days, setDays] = useState([]);
   const [day, setDay] = useState('');
   const [rows, setRows] = useState([]);
@@ -78,10 +78,14 @@ export function Report({ say, me, ask, focusDayId }) {
         );
         setDays(list);
         const focused = focusDayId && list.find(x => x.id === focusDayId);
-        const preferred = focused || list.find(x => x.day <= td) || list[0];
-        if (preferred) setDay(preferred.id);
+        setDay(prev => {
+          if (focused) return focused.id;
+          if (prev && list.some(x => x.id === prev)) return prev;
+          const preferred = list.find(x => x.day <= td) || list[0];
+          return preferred ? preferred.id : '';
+        });
       });
-  }, [hb, me.committee, focusDayId]);
+  }, [hb, me.committee, focusDayId, liveTick]);
 
   const load = useCallback(() => {
     sb.rpc('pending_day_requests').then(({ data }) => setPendingAll(data || []));
@@ -93,7 +97,7 @@ export function Report({ say, me, ask, focusDayId }) {
     }
   }, [day, say]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, liveTick]);
 
   const d = days.find(x => x.id === day);
   const view = hb && c ? rows.filter(r => r.committee === c) : rows;

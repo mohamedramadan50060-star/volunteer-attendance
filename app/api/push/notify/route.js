@@ -50,11 +50,12 @@ export async function POST(req) {
         try {
           await sendNotification(
             { endpoint: t.endpoint, keys: { p256dh: t.p256dh, auth: t.auth } },
-            JSON.stringify({ title: t.title, body: t.body, url: t.url || '/' })
+            JSON.stringify({ title: t.title, body: t.body, url: t.url || '/', tag: t.url || kind }),
+            { TTL: 86400, urgency: 'high' }
           );
           sent++;
         } catch (err) {
-          if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+          if (err && (err.statusCode === 404 || err.statusCode === 410 || err.statusCode === 403)) {
             expired.push(t.endpoint);
           }
         }
@@ -62,9 +63,7 @@ export async function POST(req) {
     );
 
     if (expired.length > 0) {
-      await Promise.allSettled(
-        expired.map(ep => sb.from('push_subscriptions').delete().eq('endpoint', ep))
-      );
+      await sb.rpc('cleanup_push_endpoints', { p_endpoints: expired }).catch(() => {});
     }
 
     return NextResponse.json({ sent, total: list.length });

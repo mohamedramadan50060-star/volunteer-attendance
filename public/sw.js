@@ -1,5 +1,15 @@
-const CACHE_NAME = 'va-shell-v6';
-const SHELL_ASSETS = ['/', '/logo.png', '/icon-192.png', '/icon-512.png', '/badge-96.png', '/apple-touch-icon.png', '/manifest.webmanifest'];
+const CACHE_NAME = 'va-shell-v7';
+const SHELL_ASSETS = [
+  '/',
+  '/logo.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
+  '/badge-96.png',
+  '/apple-touch-icon.png',
+  '/manifest.webmanifest'
+];
 
 self.addEventListener('install', event => {
   event.waitUntil(
