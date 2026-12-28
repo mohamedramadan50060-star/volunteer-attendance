@@ -268,6 +268,7 @@ export function Dashboard({ say, me, ask, onGoAdmin, onGoTab, liveTick }) {
           <div className="gap">
             {hb && <button className="btn sm" onClick={onGoAdmin}>الإدارة</button>}
             {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('complaints')}>الشكاوي</button>}
+            {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('stats')}>📊 الإحصائيات</button>}
             {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('birthdays')}>🎂 أعياد الميلاد</button>}
           </div>
         </div>

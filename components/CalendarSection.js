@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { sb } from '../lib/supabase';
-import { TARGET_LABELS, fmtClock, today, triggerPush } from './utils';
+import { TARGET_LABELS, fmtClock, formatCutoffLabel, today, triggerPush } from './utils';
 import { Tag } from './ui';
 import { Icon } from './Icons';
 
@@ -64,8 +64,10 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
   const chooseStance = (item, status) => {
     if (isOffline) return say('تحتاج للاتصال بالإنترنت لتسجيل موقف الحضور');
     const hrs = Number(item.hours_until_start ?? 999);
-    if ((status === 'late' || status === 'absent') && hrs < 24) {
-      return say('انتهى ميعاد تسجيل التأخير أو الغياب — يجب التفاعل قبل بداية الفاعلية بـ 24 ساعة على الأقل حتى يُقبل منك');
+    const cutoffHrs = Number(item.rsvp_cutoff_hours ?? 24);
+    const canRsvp = item.rsvp_open !== undefined ? !!item.rsvp_open : (hrs > 0 && (cutoffHrs === 0 || hrs >= cutoffHrs));
+    if (!canRsvp) {
+      return say(`انتهى ميعاد التسجيل في الفاعلية (يُغلق ${formatCutoffLabel(cutoffHrs)})`);
     }
 
     if (status === 'going') {
@@ -83,7 +85,7 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
     ask({
       type: 'prompt',
       title: status === 'late' ? `سبب الحضور متأخراً — ${item.event_name}` : `سبب عدم الحضور — ${item.event_name}`,
-      body: `التاريخ: ${item.day} (يجب الإرسال قبل البداية بـ 24 ساعة على الأقل ليُقبل منك)`,
+      body: `التاريخ: ${item.day} (متاح التسجيل ${formatCutoffLabel(cutoffHrs)})`,
       defaultValue: item.rsvp_reason || '',
       placeholder: status === 'late' ? 'اكتب سبب التأخير المتوقع ووقت الوصول…' : 'اكتب سبب الغياب بوضوح…',
       confirmText: status === 'late' ? 'تأكيد الحضور متأخراً ⏱️' : 'تأكيد الاعتذار ❌',
@@ -160,7 +162,8 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
 
         {visibleEvents.map(x => {
           const hrs = Number(x.hours_until_start ?? 999);
-          const canExcuse = hrs >= 24;
+          const cutoffHrs = Number(x.rsvp_cutoff_hours ?? 24);
+          const canRsvp = x.rsvp_open !== undefined ? !!x.rsvp_open : (hrs > 0 && (cutoffHrs === 0 || hrs >= cutoffHrs));
           const rsvpInfo = x.rsvp_status ? RSVP_META[x.rsvp_status] : null;
           const busy = busyId === x.day_id;
 
@@ -179,11 +182,13 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
                     {x.place ? ' • 📍 ' + x.place : ''}
                     {x.start_time ? ` • 🕒 ${fmtClock(x.start_time)}${x.end_time ? ' - ' + fmtClock(x.end_time) : ''} (سماح ${x.grace_minutes || 0} د)` : ''}
                   </small>
-                  <small style={{ display: 'block', color: canExcuse ? 'var(--blue)' : '#9e1c15', fontWeight: 700, marginTop: 2 }}>
+                  <small style={{ display: 'block', color: canRsvp ? 'var(--blue)' : '#9e1c15', fontWeight: 700, marginTop: 2 }}>
                     {hrs > 0
-                      ? (canExcuse
-                          ? `⏳ متبقي ${hrs} ساعة — متاح التفاعل أو الاعتذار قبل 24 ساعة من البداية`
-                          : `🔒 متبقي ${hrs} ساعة فقط (أقل من 24 ساعة) — يُقبل تأكيد الحضور فقط`)
+                      ? (canRsvp
+                          ? (cutoffHrs === 0
+                              ? `⏳ متبقي ${hrs} ساعة — التسجيل مفتوح حتى بداية الفاعلية`
+                              : `⏳ متبقي ${hrs} ساعة — يُغلق التسجيل ${formatCutoffLabel(cutoffHrs)}`)
+                          : `🔒 أُغلق تسجيل الحضور في الفاعلية (يُغلق ${formatCutoffLabel(cutoffHrs)})`)
                       : 'بدأت الفاعلية'}
                   </small>
                 </div>
@@ -205,7 +210,7 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
                 <div className="gap" style={{ marginTop: 8 }}>
                   <button
                     type="button"
-                    disabled={busy || isOffline}
+                    disabled={busy || isOffline || !canRsvp}
                     className={'btn sm ' + (x.rsvp_status === 'going' ? 'green' : 'ghost')}
                     onClick={() => chooseStance(x, 'going')}
                   >
@@ -213,7 +218,7 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
                   </button>
                   <button
                     type="button"
-                    disabled={busy || isOffline || !canExcuse}
+                    disabled={busy || isOffline || !canRsvp}
                     className={'btn sm ' + (x.rsvp_status === 'late' ? '' : 'ghost')}
                     onClick={() => chooseStance(x, 'late')}
                   >
@@ -221,7 +226,7 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
                   </button>
                   <button
                     type="button"
-                    disabled={busy || isOffline || !canExcuse}
+                    disabled={busy || isOffline || !canRsvp}
                     className={'btn sm ' + (x.rsvp_status === 'absent' ? 'red' : 'ghost')}
                     onClick={() => chooseStance(x, 'absent')}
                   >

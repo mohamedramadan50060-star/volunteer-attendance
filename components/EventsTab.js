@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
-import { EVENT_TARGETS, GRACE_OPTIONS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmt, fmtClock, today, triggerPush } from './utils';
+import { EVENT_TARGETS, GRACE_OPTIONS, RSVP_CUTOFF_PRESETS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmt, fmtClock, formatCutoffLabel, today, triggerPush } from './utils';
 import { Icon } from './Icons';
 import { Portal } from './ui';
 import { EventAttendeesModal } from './EventAttendeesModal';
@@ -59,6 +59,8 @@ const emptyForm = (hb, comm) => ({
   endTime: '',
   grace: 15,
   target: hb ? 'ALL' : (comm || 'ALL'),
+  rsvpCutoff: '24',
+  rsvpCutoffCustom: '',
   checkout: false,
   cert: false
 });
@@ -82,17 +84,26 @@ export function Events({ say, me, ask, liveTick }) {
       .order('start_date', { ascending: false })
       .then(({ data }) => {
         const list = data || [];
-        setEv(hb ? list : list.filter(x => x.target_scope === 'ALL' || x.target_scope === me.committee));
+        setEv(hb ? list : list.filter(x => x.target_scope === 'ALL' || x.target_scope === 'BOARD' || x.target_scope === me.committee));
       });
   }, [hb, me.committee]);
 
   useEffect(() => { load(); }, [load, liveTick]);
+
+  const resolveCutoffHours = () => {
+    const raw = f.rsvpCutoff === 'custom' ? f.rsvpCutoffCustom : f.rsvpCutoff;
+    const n = Number(raw);
+    if (raw === '' || Number.isNaN(n) || !Number.isInteger(n) || n < 0 || n > 168) return null;
+    return n;
+  };
 
   const submit = async e => {
     e.preventDefault();
     if (busy) return;
     if (!f.name.trim()) return say('اكتب اسم الفاعلية');
     if (f.end < f.start) return say('تاريخ النهاية لازم يكون بعد أو يساوي البداية');
+    const cutoffHrs = resolveCutoffHours();
+    if (cutoffHrs === null) return say('أدخل عدد ساعات صحيح لغلق التسجيل (من 0 إلى 168 ساعة)');
     setBusy(true);
 
     try {
@@ -108,7 +119,8 @@ export function Events({ say, me, ask, liveTick }) {
           p_grace: Number(f.grace),
           p_target: hb ? f.target : (me.committee || 'ALL'),
           p_checkout: f.checkout,
-          p_cert: hb ? f.cert : false
+          p_cert: hb ? f.cert : false,
+          p_rsvp_cutoff: cutoffHrs
         });
         if (error) return say(error.message);
         say('تم تعديل الفاعلية بنجاح ✅');
@@ -128,7 +140,8 @@ export function Events({ say, me, ask, liveTick }) {
         p_grace: Number(f.grace),
         p_target: hb ? f.target : (me.committee || 'ALL'),
         p_checkout: f.checkout,
-        p_cert: hb ? f.cert : false
+        p_cert: hb ? f.cert : false,
+        p_rsvp_cutoff: cutoffHrs
       });
       if (error) return say(error.message);
       say('تم إنشاء الفاعلية وإرسال التذكير للأعضاء ✅');
@@ -141,6 +154,8 @@ export function Events({ say, me, ask, liveTick }) {
   };
 
   const startEdit = e => {
+    const ch = Number(e.rsvp_cutoff_hours ?? 24);
+    const presetHit = ['0', '6', '12', '24', '48'].includes(String(ch));
     setEditingId(e.id);
     setF({
       name: e.name || '',
@@ -151,6 +166,8 @@ export function Events({ say, me, ask, liveTick }) {
       endTime: e.end_time ? String(e.end_time).slice(0, 5) : '',
       grace: e.grace_minutes ?? 15,
       target: e.target_scope || 'ALL',
+      rsvpCutoff: presetHit ? String(ch) : 'custom',
+      rsvpCutoffCustom: presetHit ? '' : String(ch),
       checkout: !!e.track_checkout,
       cert: !!e.certificate_enabled
     });
@@ -274,6 +291,27 @@ export function Events({ say, me, ask, liveTick }) {
             )}
           </div>
         </div>
+        <div className={f.rsvpCutoff === 'custom' ? 'grid-2' : ''}>
+          <div>
+            <label>موعد غلق تسجيل الحضور المسبق (RSVP)</label>
+            <select value={f.rsvpCutoff} onChange={set('rsvpCutoff')}>
+              {RSVP_CUTOFF_PRESETS.map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
+            </select>
+          </div>
+          {f.rsvpCutoff === 'custom' && (
+            <div>
+              <label>عدد الساعات قبل البداية (0 = حتى البداية)</label>
+              <input
+                type="number"
+                min={0}
+                max={168}
+                placeholder="مثال: 18"
+                value={f.rsvpCutoffCustom}
+                onChange={set('rsvpCutoffCustom')}
+              />
+            </div>
+          )}
+        </div>
         {f.startTime && (
           <small className="muted" style={{ display: 'block', marginBottom: 8 }}>
             ⏱️ بعد انتهاء السماح ({f.grace} د) يُحسب تأخير، وبعد مرور ساعة كاملة على البداية يُغلق التسجيل إلا بموافقة البورد.
@@ -308,6 +346,7 @@ export function Events({ say, me, ask, liveTick }) {
               </div>
               <div className="gap">
                 <span className="tag comm">{TARGET_LABELS[e.target_scope] || e.target_scope || 'الكل'}</span>
+                <span className="tag">{formatCutoffLabel(e.rsvp_cutoff_hours)}</span>
                 {e.track_checkout && <span className="tag excused">بساعات تطوع</span>}
               </div>
             </div>
@@ -346,7 +385,7 @@ export function Events({ say, me, ask, liveTick }) {
                 type="button"
                 disabled={!!pushing}
                 className="btn sm ghost"
-                onClick={() => sendEventPush(e, 'event_rsvp_remind', 'تنبيه 24 ساعة لمن لم يسجل')}
+                onClick={() => sendEventPush(e, 'event_rsvp_remind', 'تنبيه من لم يسجل')}
               >
                 ⏳ تنبيه من لم يسجل
               </button>

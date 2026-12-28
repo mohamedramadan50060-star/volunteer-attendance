@@ -7,6 +7,19 @@ export const GRACE_OPTIONS = [
   [15, 'ربع ساعة (15 دقيقة)'],
   [30, 'نصف ساعة (30 دقيقة)']
 ];
+export const RSVP_CUTOFF_PRESETS = [
+  ['0', 'مفتوح حتى بداية الفاعلية (0 س)'],
+  ['6', 'يُغلق قبل البداية بـ 6 ساعات'],
+  ['12', 'يُغلق قبل البداية بـ 12 ساعة'],
+  ['24', 'يُغلق قبل البداية بـ 24 ساعة'],
+  ['48', 'يُغلق قبل البداية بـ 48 ساعة'],
+  ['custom', 'تحديد عدد ساعات مخصص…']
+];
+export const formatCutoffLabel = h => {
+  const n = Number(h ?? 24);
+  if (!n || n <= 0) return 'حتى بداية الفاعلية';
+  return `قبل البداية بـ ${n} ساعة`;
+};
 export const EVENT_TARGETS = [
   ['ALL', 'كل الفريق'],
   ['OC', 'لجنة OC فقط'],
@@ -300,10 +313,12 @@ export const exportRsvpExcel = async (data, say) => {
   const d = data.day;
   const s = data.summary || {};
   const members = data.members || [];
-  const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'موقف الحضور', 'السبب / العذر', 'قبل 24 ساعة؟', 'وقت التسجيل'];
+  const cutoffTxt = formatCutoffLabel(d.rsvp_cutoff_hours);
+  const cols = ['الاسم', 'الرقم القومي', 'اللجنة', 'الكلية', 'الفرقة', 'الواتساب', 'حالة الحساب', 'موقف الحضور', 'السبب / العذر', `قبل الموعد (${cutoffTxt})؟`, 'وقت التسجيل'];
   const aoa = [
     ['كشف مواقف حضور الفاعلية القادمة (RSVP)', d.event_name],
     ['التاريخ والمكان', `${d.day}${d.place ? ' • ' + d.place : ''}`],
+    ['موعد غلق التسجيل', cutoffTxt],
     ['ملخص المواقف', `الإجمالي ${s.total || 0} | هيحضر ${s.going || 0} | متأخر ${s.late || 0} | غياب ${s.absent || 0} | لم يسجل ${s.no_response || 0}`],
     [],
     cols,
@@ -317,7 +332,7 @@ export const exportRsvpExcel = async (data, say) => {
       ACC_ST[m.account_status] || m.account_status,
       RSVP_AR[m.rsvp_status] || m.rsvp_status,
       m.rsvp_reason || '',
-      m.rsvp_status === 'none' ? '—' : (m.submitted_before_24h ? 'نعم (قبل 24 س)' : 'لا'),
+      m.rsvp_status === 'none' ? '—' : (m.submitted_before_24h ? 'في الموعد ✅' : 'متأخر'),
       m.rsvp_at ? fmt(m.rsvp_at) : ''
     ])
   ];
@@ -467,6 +482,38 @@ export const isArabicFullName = name => {
   return clean.split(' ').filter(Boolean).length >= 2;
 };
 
+export const OFFICIAL_FACULTIES = [
+  'الاداب',
+  'السياحة و الفنادق',
+  'الاعمال',
+  'التربية',
+  'الحقوق',
+  'العلوم',
+  'زراعة الشاطبي',
+  'زراعة سابا باشا',
+  'طب بيطري',
+  'طب الاسنان',
+  'طب بشري',
+  'تمريض',
+  'اقتصاد و علوم سياسية',
+  'حاسبات و علوم البيانات',
+  'تربية نوعية',
+  'تربية للطفولة المبكرة',
+  'فنون جميلة',
+  'علوم الرياضة بنين',
+  'علوم الرياضة بنات',
+  'الهندسة',
+  'الصيدلة'
+];
+
+export const PREP_FACULTIES = ['الهندسة', 'فنون جميلة'];
+export const PREP_YEAR = 'إعدادي';
+export const BASE_YEARS = ['الفرقة الأولى', 'الفرقة الثانية', 'الفرقة الثالثة', 'الفرقة الرابعة'];
+export const YEAR_ORDER = [PREP_YEAR, ...BASE_YEARS, 'غير محددة'];
+
+export const getYearOptions = faculty =>
+  PREP_FACULTIES.includes(faculty) ? [PREP_YEAR, ...BASE_YEARS] : BASE_YEARS;
+
 const normArText = s =>
   String(s || '')
     .toLowerCase()
@@ -479,53 +526,64 @@ const normArText = s =>
     .replace(/\s+/g, ' ')
     .trim();
 
-export const normalizeFaculty = raw => {
+export const normalizeFaculty = (raw, nid = '') => {
+  const rawClean = String(raw || '').trim();
+  if (OFFICIAL_FACULTIES.includes(rawClean)) return rawClean;
   const n = normArText(raw);
-  if (!n || n === 'لا يوجد' || n === 'لا يوجود' || n === 'غير محدد' || n === 'none' || n === 'null') {
+  if (!n || n === 'لا يوجد' || n === 'لا يوجود' || n === 'غير محدد' || n === 'غير محدده' || n === 'none' || n === 'null') {
     return 'غير محددة';
   }
-  if (/تجاره\s*حاليا/.test(n)) return 'الأعمال (التجارة)';
+  if (/تجاره\s*حاليا/.test(n)) return 'الاعمال';
   if (n.includes('حاسبات') || n.includes('علوم بيانات') || n.includes('علوم البيانات') || n.includes('computer science') || /\bcs\b/.test(n)) {
-    return 'الحاسبات وعلوم البيانات';
+    return 'حاسبات و علوم البيانات';
   }
   if (n.includes('اقتصاد') || n.includes('سياسي') || n.includes('سياسه') || n.includes('political') || n.includes('polic') || n.includes('economic')) {
-    return 'الدراسات الاقتصادية والعلوم السياسية';
+    return 'اقتصاد و علوم سياسية';
   }
   if (n.includes('علوم رياض') || n.includes('علوم الرياض') || n.includes('علوك الرياض') || n.includes('تربيه رياض') || n.includes('رياضه بنات')) {
-    return 'علوم الرياضة (تربية رياضية)';
+    if (n.includes('بنات')) return 'علوم الرياضة بنات';
+    if (n.includes('بنين')) return 'علوم الرياضة بنين';
+    const d = dig(nid);
+    if (d.length === 14) {
+      return Number(d[12]) % 2 === 1 ? 'علوم الرياضة بنين' : 'علوم الرياضة بنات';
+    }
+    return 'علوم الرياضة بنين';
   }
   if (n.includes('طفوله') || n.includes('مبكره') || n.includes('مبكرا')) {
-    return 'التربية للطفولة المبكرة';
+    return 'تربية للطفولة المبكرة';
   }
   if (n.includes('نوعيه')) {
-    return 'التربية النوعية';
+    return 'تربية نوعية';
   }
   if (n.includes('تربيه') || n.includes('education')) {
     return 'التربية';
   }
   if (n.includes('اسنان') || n.includes('dent')) {
-    return 'طب الأسنان';
+    return 'طب الاسنان';
   }
   if (n.includes('بيطر') || n.includes('vet')) {
-    return 'الطب البيطري';
+    return 'طب بيطري';
   }
   if (n === 'طب' || n.includes('طب بشري') || n.includes('الطب البشري') || n.includes('كليه الطب') || n.includes('medicin')) {
-    return 'الطب البشري';
+    return 'طب بشري';
   }
   if (n.includes('صيدل') || n.includes('pharm')) {
     return 'الصيدلة';
   }
   if (n.includes('تمريض') || n.includes('nurs')) {
-    return 'التمريض';
+    return 'تمريض';
   }
   if (n.includes('سياحه') || n.includes('فنادق') || n.includes('tourism') || n.includes('hotel')) {
-    return 'السياحة والفنادق';
+    return 'السياحة و الفنادق';
   }
   if (n.includes('اعمال') || n.includes('تجار') || n.includes('نظم ومعلومات') || n.includes('business') || n.includes('commerc')) {
-    return 'الأعمال (التجارة)';
+    return 'الاعمال';
   }
-  if (n.includes('زراع') || n.includes('سابا باشا') || n.includes('سبا باشا') || n.includes('agricult')) {
-    return 'الزراعة';
+  if (n.includes('سابا باشا') || n.includes('سبا باشا')) {
+    return 'زراعة سابا باشا';
+  }
+  if (n.includes('زراع') || n.includes('agricult')) {
+    return 'زراعة الشاطبي';
   }
   if (n.includes('هندس') || n.includes('engineer')) {
     return 'الهندسة';
@@ -534,47 +592,33 @@ export const normalizeFaculty = raw => {
     return 'الحقوق';
   }
   if (n.includes('فنون') || n.includes('fine art')) {
-    return 'الفنون الجميلة';
+    return 'فنون جميلة';
   }
   if (n.includes('اداب') || n.includes('جيوماتكس') || n.includes('لغات شرقيه') || n.includes('اعلام') || n.includes('arts')) {
-    return 'الآداب';
+    return 'الاداب';
   }
   if (n.includes('علوم') || n.includes('science')) {
     return 'العلوم';
   }
-  return String(raw).trim();
+  return 'غير محددة';
 };
 
-export const YEAR_ORDER = [
-  'الإعدادية',
-  'الفرقة الأولى',
-  'الفرقة الثانية',
-  'الفرقة الثالثة',
-  'الفرقة الرابعة',
-  'الفرقة الخامسة',
-  'خريج / دراسات عليا',
-  'غير محددة'
-];
-
-export const normalizeYear = raw => {
+export const normalizeYear = (raw, faculty = '', nid = '') => {
+  const fac = normalizeFaculty(faculty, nid);
   const n = normArText(raw);
-  if (!n || n === 'لا يوجد' || n === 'لا يوجود' || n === 'غير محدد' || n === 'اعلام' || n === 'none' || n === 'null') {
+  if (!n || n === 'لا يوجد' || n === 'لا يوجود' || n === 'غير محدد' || n === 'غير محدده' || n === 'اعلام' || n === 'none' || n === 'null') {
     return 'غير محددة';
   }
   if (n.includes('اعدادي') || n.includes('اعداديه') || n.includes('prep')) {
-    return 'الإعدادية';
+    return PREP_FACULTIES.includes(fac) ? PREP_YEAR : 'غير محددة';
   }
-  if (n.includes('خريج') || n.includes('امتياز') || n.includes('بكالوريوس') || n.includes('بكالريوس') || n.includes('دبلوم') || n.includes('ماجستير') || n.includes('grad')) {
-    return 'خريج / دراسات عليا';
-  }
-  if (n.includes('خامس') || n === '5' || n.includes('الفرقه 5') || n.includes('fifth')) {
-    return 'الفرقة الخامسة';
-  }
-  if (n.includes('رابع') || n.includes('رابغ') || n === '4' || n.includes('الفرقه 4') || n.includes('fourth')) {
+  if (n.includes('خامس') || n === '5' || n.includes('fifth') || n.includes('بكالوريوس') || n.includes('بكالريوس') || n.includes('رابع') || n.includes('رابغ') || n === '4' || n.includes('الفرقه 4') || n.includes('fourth')) {
     return 'الفرقة الرابعة';
   }
+  if (/^(الفرقه\s*)?(ثاني|تاني|التاني|الثاني)/.test(n)) {
+    return 'الفرقة الثانية';
+  }
   if (n.includes('ثالث') || n.includes('تالت') || n === '3' || n.includes('الفرقه 3') || n.includes('third')) {
-    if (/^(الفرقه\s*)?(ثاني|تاني|التاني|الثاني)/.test(n)) return 'الفرقة الثانية';
     return 'الفرقة الثالثة';
   }
   if (n.includes('ثاني') || n.includes('تاني') || n.includes('ثاتي') || n === '2' || n.includes('الفرقه 2') || n.includes('second')) {

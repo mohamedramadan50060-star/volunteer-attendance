@@ -32,12 +32,16 @@ export function Stats({ say, me, liveTick }) {
   useEffect(() => { load(); }, [load, liveTick]);
 
   const enriched = useMemo(() => {
-    return rawRows.map(m => ({
-      ...m,
-      normFaculty: normalizeFaculty(m.faculty),
-      normYear: normalizeYear(m.year),
-      ageLabel: m.age !== null && m.age !== undefined ? `${m.age} سنة` : 'غير محدد'
-    }));
+    return rawRows.map(m => {
+      const normFaculty = normalizeFaculty(m.faculty, m.national_id);
+      const normYear = normalizeYear(m.year, normFaculty, m.national_id);
+      return {
+        ...m,
+        normFaculty,
+        normYear,
+        ageLabel: m.age !== null && m.age !== undefined ? `${m.age} سنة` : 'غير محدد'
+      };
+    });
   }, [rawRows]);
 
   const scoped = useMemo(() => {
@@ -165,7 +169,7 @@ export function Stats({ say, me, liveTick }) {
             <h3 style={{ margin: 0 }} className="gap">
               <Icon name="chart" /> إحصائيات {hb ? (commFlt === 'all' ? 'الفريق بالكامل' : `لجنة ${commFlt}`) : `لجنة ${me.committee || '—'}`}
             </h3>
-            <small>تحليل الكليات والفرق الدراسية والأعمار بصيغ موحّدة • {total} عضو</small>
+            <small>توزيع الـ 21 كلية الرسمية لجامعة الإسكندرية والفرق الدراسية والأعمار • {total} عضو</small>
           </div>
           <button
             type="button"

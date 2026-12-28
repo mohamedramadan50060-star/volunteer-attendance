@@ -74,7 +74,7 @@ export function Report({ say, me, ask, focusDayId, liveTick }) {
       .order('day', { ascending: false })
       .then(({ data }) => {
         const list = (data || []).filter(
-          x => hb || (x.events && (x.events.target_scope === 'ALL' || x.events.target_scope === me.committee))
+          x => hb || (x.events && (x.events.target_scope === 'ALL' || x.events.target_scope === 'BOARD' || x.events.target_scope === me.committee))
         );
         setDays(list);
         const focused = focusDayId && list.find(x => x.id === focusDayId);

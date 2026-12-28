@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { COMMS, TARGET_LABELS, exportRsvpExcel, fmt, fmtClock, triggerPush } from './utils';
+import { COMMS, TARGET_LABELS, exportRsvpExcel, fmt, fmtClock, formatCutoffLabel, triggerPush } from './utils';
 import { MemberLine, Portal, Tag } from './ui';
 import { Icon } from './Icons';
 
@@ -46,7 +46,7 @@ export function RsvpListModal({ eventObj, me, say, onClose }) {
   const remindPending = async () => {
     const res = await triggerPush(sb, 'event_rsvp_remind', eventObj.id);
     if (!res || res.error) return say(res?.error || 'تعذر إرسال التنبيهات');
-    say(`تم إرسال تنبيه التفاعل قبل 24 ساعة لكل من لم يسجل موقفه (+ ${res.sent || 0} إشعار Push) 🔔`);
+    say(`تم إرسال تنبيه تسجيل الموقف (${formatCutoffLabel(evDay?.rsvp_cutoff_hours)}) لكل من لم يسجل (+ ${res.sent || 0} إشعار Push) 🔔`);
   };
 
   return (
@@ -99,7 +99,7 @@ export function RsvpListModal({ eventObj, me, say, onClose }) {
                   className="btn sm"
                   onClick={remindPending}
                 >
-                  🔔 تنبيه من لم يسجل (24س)
+                  🔔 تنبيه من لم يسجل ({formatCutoffLabel(evDay?.rsvp_cutoff_hours)})
                 </button>
               </div>
 
@@ -159,7 +159,7 @@ export function RsvpListModal({ eventObj, me, say, onClose }) {
                         {m.rsvp_status !== 'none' && (
                           <Tag
                             s={m.submitted_before_24h ? 'excused' : 'absent'}
-                            text={m.submitted_before_24h ? 'قبل 24 س' : 'متأخر عن 24 س'}
+                            text={m.submitted_before_24h ? 'في الموعد ✅' : 'متأخر عن الموعد'}
                           />
                         )}
                       </div>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { sb } from '../lib/supabase';
-import { TEAM_COMMS, dig, isArabicFullName, triggerPush } from './utils';
+import { OFFICIAL_FACULTIES, PREP_FACULTIES, TEAM_COMMS, dig, getYearOptions, isArabicFullName, triggerPush } from './utils';
 
 export function Auth({ say, onNeedRequest, onDone }) {
   const [m, setM] = useState('in');
@@ -124,6 +124,13 @@ export function LinkNid({ say, out, initialNid, onDone }) {
   const [f, setF] = useState({ name: '', year: '', faculty: '', whatsapp: '', committee: 'OC' });
   const [b, setB] = useState(false);
   const set = k => e => setF({ ...f, [k]: e.target.value });
+  const yearOptions = getYearOptions(f.faculty);
+
+  const changeFaculty = e => {
+    const fac = e.target.value;
+    const valid = getYearOptions(fac);
+    setF(prev => ({ ...prev, faculty: fac, year: valid.includes(prev.year) ? prev.year : '' }));
+  };
 
   const checkNid = async () => {
     const clean = dig(nid);
@@ -147,12 +154,18 @@ export function LinkNid({ say, out, initialNid, onDone }) {
     if (!isArabicFullName(cleanName)) {
       return say('يجب كتابة الاسم بالكامل باللغة العربية فقط (ثنائي على الأقل وبدون حروف إنجليزية أو أرقام)');
     }
+    if (!OFFICIAL_FACULTIES.includes(f.faculty)) {
+      return say('اختر الكلية من القائمة الرسمية (21 كلية)');
+    }
+    if (!yearOptions.includes(f.year)) {
+      return say('اختر الفرقة الدراسية المناسبة للكلية');
+    }
     setB(true);
     const { error } = await sb.rpc('submit_registration_request', {
       p_nid: clean,
       p_name: cleanName,
-      p_year: f.year.trim(),
-      p_faculty: f.faculty.trim(),
+      p_year: f.year,
+      p_faculty: f.faculty,
       p_whatsapp: dig(f.whatsapp),
       p_committee: f.committee
     });
@@ -181,8 +194,19 @@ export function LinkNid({ say, out, initialNid, onDone }) {
         <>
           <label>الاسم رباعي (باللغة العربية فقط)</label>
           <input placeholder="مثال: محمد أحمد علي حسن" value={f.name} onChange={set('name')} />
-          <label>الكلية</label><input placeholder="مثال: الآداب / الهندسة / الزراعة" value={f.faculty} onChange={set('faculty')} />
-          <label>الفرقة</label><input placeholder="مثال: الأولى / الثانية / الثالثة / الرابعة" value={f.year} onChange={set('year')} />
+          <label>الكلية (جامعة الإسكندرية)</label>
+          <select value={f.faculty} onChange={changeFaculty}>
+            <option value="">اختر الكلية…</option>
+            {OFFICIAL_FACULTIES.map(fc => <option key={fc} value={fc}>{fc}</option>)}
+          </select>
+          <label>
+            الفرقة الدراسية
+            {f.faculty && !PREP_FACULTIES.includes(f.faculty) ? '' : ' (إعدادي للهندسة وفنون جميلة فقط)'}
+          </label>
+          <select value={f.year} onChange={set('year')} disabled={!f.faculty}>
+            <option value="">{f.faculty ? 'اختر الفرقة الدراسية…' : 'اختر الكلية أولاً'}</option>
+            {yearOptions.map(yr => <option key={yr} value={yr}>{yr}</option>)}
+          </select>
           <label>رقم الواتساب</label><input inputMode="tel" placeholder="01xxxxxxxxx" value={f.whatsapp} onChange={set('whatsapp')} />
           <label>اللجنة</label>
           <select value={f.committee} onChange={set('committee')}>

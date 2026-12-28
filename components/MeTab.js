@@ -1,25 +1,38 @@
 import { useState } from 'react';
 import { sb } from '../lib/supabase';
-import { COMMS, dig } from './utils';
+import { COMMS, OFFICIAL_FACULTIES, PREP_FACULTIES, dig, getYearOptions, normalizeFaculty, normalizeYear } from './utils';
 import { Icon } from './Icons';
 
 export function Me({ me, say, reload, out }) {
   const hb = me.role === 'high_board';
+  const initFacRaw = normalizeFaculty(me.faculty, me.national_id);
+  const initFac = OFFICIAL_FACULTIES.includes(initFacRaw) ? initFacRaw : '';
+  const initYrRaw = normalizeYear(me.year, initFac, me.national_id);
+  const initYr = getYearOptions(initFac).includes(initYrRaw) ? initYrRaw : '';
   const [f, setF] = useState({
     national_id: me.national_id || '',
     name: me.name || '',
-    year: me.year || '',
-    faculty: me.faculty || '',
+    year: initYr,
+    faculty: initFac,
     whatsapp: me.whatsapp || '',
     committee: me.committee || (hb ? 'High Board' : '')
   });
   const [busy, setBusy] = useState(false);
   const set = k => e => setF({ ...f, [k]: e.target.value });
+  const yearOptions = getYearOptions(f.faculty);
+
+  const changeFaculty = e => {
+    const fac = e.target.value;
+    const valid = getYearOptions(fac);
+    setF(prev => ({ ...prev, faculty: fac, year: valid.includes(prev.year) ? prev.year : '' }));
+  };
 
   const save = async e => {
     e.preventDefault();
     const cleanNid = dig(f.national_id);
     if (!/^\d{14}$/.test(cleanNid)) return say('الرقم القومي لازم 14 رقم');
+    if (f.faculty && !OFFICIAL_FACULTIES.includes(f.faculty)) return say('اختر الكلية من القائمة الرسمية');
+    if (f.year && !yearOptions.includes(f.year)) return say('الفرقة غير متوافقة مع الكلية المختارة');
     setBusy(true);
 
     if (cleanNid !== me.national_id) {
@@ -32,8 +45,8 @@ export function Me({ me, say, reload, out }) {
 
     const payload = {
       name: f.name.trim(),
-      year: f.year.trim(),
-      faculty: f.faculty.trim(),
+      year: f.year || null,
+      faculty: f.faculty || null,
       whatsapp: dig(f.whatsapp)
     };
     if (hb) payload.committee = f.committee || null;
@@ -55,12 +68,20 @@ export function Me({ me, say, reload, out }) {
         <input value={f.name} onChange={set('name')} />
         <div className="grid-2">
           <div>
-            <label>الكلية</label>
-            <input value={f.faculty} onChange={set('faculty')} />
+            <label>الكلية (21 كلية رسمية)</label>
+            <select value={f.faculty} onChange={changeFaculty}>
+              <option value="">اختر الكلية…</option>
+              {OFFICIAL_FACULTIES.map(fc => <option key={fc} value={fc}>{fc}</option>)}
+            </select>
           </div>
           <div>
-            <label>الفرقة</label>
-            <input value={f.year} onChange={set('year')} />
+            <label>
+              الفرقة الدراسية {f.faculty && !PREP_FACULTIES.includes(f.faculty) ? '' : '(إعدادي للهندسة وفنون جميلة)'}
+            </label>
+            <select value={f.year} onChange={set('year')} disabled={!f.faculty}>
+              <option value="">{f.faculty ? 'اختر الفرقة…' : 'اختر الكلية أولاً'}</option>
+              {yearOptions.map(yr => <option key={yr} value={yr}>{yr}</option>)}
+            </select>
           </div>
         </div>
         <label>رقم الواتساب</label>

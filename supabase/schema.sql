@@ -52,6 +52,7 @@ create table events(
   target_scope text not null default 'ALL' check (target_scope in ('ALL','OC','HR','Media','BOARD')),
   track_checkout boolean not null default false,
   certificate_enabled boolean not null default false,
+  rsvp_cutoff_hours int not null default 24 check (rsvp_cutoff_hours >= 0 and rsvp_cutoff_hours <= 168),
   created_by uuid references profiles(id) on delete set null,
   created_at timestamptz default now()
 );
@@ -520,6 +521,69 @@ exception when unique_violation then
   raise exception 'هذا الرقم القومي أو الحساب مسجل بالفعل';
 end $$;
 
+create function official_faculty(p_raw text, p_nid text default null) returns text
+language plpgsql immutable set search_path=public as $$
+declare
+  nf text := lower(regexp_replace(
+    translate(coalesce(p_raw, ''), 'أإآٱىة٠١٢٣٤٥٦٧٨٩', 'اااايه0123456789'),
+    '\s+', ' ', 'g'
+  ));
+  is_male boolean := case when coalesce(p_nid, '') ~ '^\d{14}$' then (substring(p_nid, 13, 1)::int % 2 = 1) else null end;
+begin
+  nf := trim(nf);
+  if nf in ('', 'لا يوجد', 'لا يوجود', 'غير محدد', 'غير محددة', 'none', 'null') then return null; end if;
+  if nf ~ 'تجاره\s*حاليا' then return 'الاعمال'; end if;
+  if nf ~ '(حاسبات|علوم بيانات|علوم البيانات|computer science|\bcs\b)' then return 'حاسبات و علوم البيانات'; end if;
+  if nf ~ '(اقتصاد|سياسي|سياسه|political|polic|economic)' then return 'اقتصاد و علوم سياسية'; end if;
+  if nf ~ '(علوم رياض|علوم الرياض|علوك الرياض|تربيه رياض|رياضه بنات)' then
+    if nf ~ 'بنات' then return 'علوم الرياضة بنات'; end if;
+    if nf ~ 'بنين' then return 'علوم الرياضة بنين'; end if;
+    if is_male is true then return 'علوم الرياضة بنين'; end if;
+    if is_male is false then return 'علوم الرياضة بنات'; end if;
+    return 'علوم الرياضة بنين';
+  end if;
+  if nf ~ '(طفوله|مبكره|مبكرا)' then return 'تربية للطفولة المبكرة'; end if;
+  if nf ~ 'نوعيه' then return 'تربية نوعية'; end if;
+  if nf ~ '(تربيه|education)' then return 'التربية'; end if;
+  if nf ~ '(اسنان|dent)' then return 'طب الاسنان'; end if;
+  if nf ~ '(بيطر|vet)' then return 'طب بيطري'; end if;
+  if nf ~ '(^طب$|طب بشري|الطب البشري|كليه الطب|medicin)' then return 'طب بشري'; end if;
+  if nf ~ '(صيدل|pharm)' then return 'الصيدلة'; end if;
+  if nf ~ '(تمريض|nurs)' then return 'تمريض'; end if;
+  if nf ~ '(سياحه|فنادق|tourism|hotel)' then return 'السياحة و الفنادق'; end if;
+  if nf ~ '(اعمال|تجار|نظم ومعلومات|business|commerc)' then return 'الاعمال'; end if;
+  if nf ~ '(سابا باشا|سبا باشا)' then return 'زراعة سابا باشا'; end if;
+  if nf ~ '(زراع|agricult)' then return 'زراعة الشاطبي'; end if;
+  if nf ~ '(هندس|engineer)' then return 'الهندسة'; end if;
+  if nf ~ '(حقوق|law)' then return 'الحقوق'; end if;
+  if nf ~ '(فنون|fine art)' then return 'فنون جميلة'; end if;
+  if nf ~ '(اداب|جيوماتكس|لغات شرقيه|اعلام|arts)' then return 'الاداب'; end if;
+  if nf ~ '(علوم|science)' then return 'العلوم'; end if;
+  return null;
+end $$;
+
+create function official_year(p_raw text, p_fac text default null) returns text
+language plpgsql immutable set search_path=public as $$
+declare
+  ny text := lower(regexp_replace(
+    translate(coalesce(p_raw, ''), 'أإآٱىة٠١٢٣٤٥٦٧٨٩', 'اااايه0123456789'),
+    '\s+', ' ', 'g'
+  ));
+begin
+  ny := trim(ny);
+  if ny in ('', 'لا يوجد', 'لا يوجود', 'غير محدد', 'غير محددة', 'اعلام', 'none', 'null') then return null; end if;
+  if ny ~ '(اعدادي|اعداديه|prep)' then
+    if coalesce(p_fac, '') in ('الهندسة', 'فنون جميلة') then return 'إعدادي'; end if;
+    return null;
+  end if;
+  if ny ~ '(خامس|fifth|5|بكالوريوس|بكالريوس|رابع|رابغ|fourth|4)' then return 'الفرقة الرابعة'; end if;
+  if ny ~ '^(الفرقه\s*)?(ثاني|تاني|التاني|الثاني)' then return 'الفرقة الثانية'; end if;
+  if ny ~ '(ثالث|تالت|third|3)' then return 'الفرقة الثالثة'; end if;
+  if ny ~ '(ثاني|تاني|ثاتي|second|2)' then return 'الفرقة الثانية'; end if;
+  if ny ~ '(اول|first|1)' then return 'الفرقة الأولى'; end if;
+  return null;
+end $$;
+
 create function is_arabic_full_name(p_name text) returns boolean
 language sql immutable set search_path=public as $$
   select trim(coalesce(p_name, '')) ~ '^[ء-يأإآؤئىةـ\s]+$'
@@ -538,12 +602,16 @@ language plpgsql security definer set search_path=public as $$
 declare
   v_email text;
   v_clean_name text := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_fac text := official_faculty(p_faculty, p_nid);
+  v_year text := official_year(p_year, official_faculty(p_faculty, p_nid));
 begin
   if auth.uid() is null then raise exception 'يجب تسجيل الدخول أولاً'; end if;
   if p_nid !~ '^\d{14}$' then raise exception 'الرقم القومي لازم 14 رقم'; end if;
   if not is_arabic_full_name(v_clean_name) then
     raise exception 'يجب كتابة الاسم بالكامل باللغة العربية فقط (ثنائي على الأقل وبدون حروف إنجليزية أو أرقام)';
   end if;
+  if v_fac is null then raise exception 'اختر الكلية من القائمة الرسمية (21 كلية)'; end if;
+  if v_year is null then raise exception 'اختر الفرقة الدراسية (إعدادي للهندسة وفنون جميلة فقط، أو من الأولى للرابعة)'; end if;
   if p_committee is not null and p_committee not in ('OC', 'HR', 'Media', 'High Board') then
     raise exception 'اختر اللجنة';
   end if;
@@ -555,7 +623,7 @@ begin
   end if;
   select email into v_email from auth.users where id = auth.uid();
   insert into registration_requests(id, national_id, email, name, year, faculty, whatsapp, committee, status, reviewed_by, reviewed_at)
-  values(auth.uid(), p_nid, v_email, v_clean_name, trim(p_year), trim(p_faculty), trim(p_whatsapp), p_committee, 'pending', null, null)
+  values(auth.uid(), p_nid, v_email, v_clean_name, v_year, v_fac, trim(p_whatsapp), p_committee, 'pending', null, null)
   on conflict (id) do update
   set national_id = excluded.national_id,
       email = excluded.email,
@@ -569,7 +637,7 @@ begin
       reviewed_at = null;
   insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label)
   select p.id, 'request', '🔔 طلب انضمام جديد — ' || v_clean_name,
-    'سجّل ' || v_clean_name || ' (لجنة ' || coalesce(p_committee, '—') || ' • كلية ' || coalesce(trim(p_faculty), '—') || ') لأول مرة وينتظر إضافته وقبوله من تبويب الإدارة.',
+    'سجّل ' || v_clean_name || ' (لجنة ' || coalesce(p_committee, '—') || ' • كلية ' || v_fac || ') لأول مرة وينتظر إضافته وقبوله من تبويب الإدارة.',
     'admin', 'admin', '👥 مراجعة وقبول الطلب'
   from profiles p where p.status = 'approved' and p.role = 'high_board';
 
@@ -671,7 +739,8 @@ create function create_event(
   p_grace int default 15,
   p_target text default 'ALL',
   p_checkout boolean default false,
-  p_cert boolean default false
+  p_cert boolean default false,
+  p_rsvp_cutoff int default 24
 ) returns uuid
 language plpgsql security definer set search_path=public as $$
 declare
@@ -679,6 +748,7 @@ declare
   v_role text := my_role();
   v_target text := coalesce(p_target, 'ALL');
   v_grace int := coalesce(p_grace, 15);
+  v_cutoff int := coalesce(p_rsvp_cutoff, 24);
   v_cert boolean := case when my_role() = 'high_board' then coalesce(p_cert, false) else false end;
   v_late time;
   v_cnt int := 0;
@@ -687,14 +757,15 @@ begin
   if v_role = 'head' then v_target := coalesce(my_committee(), 'ALL'); end if;
   if v_target not in ('ALL', 'OC', 'HR', 'Media', 'BOARD') then raise exception 'تحديد الفئة المستهدفة غير صحيح'; end if;
   if v_grace not in (0, 15, 30) then raise exception 'وقت السماح لازم يكون 0 أو 15 أو 30 دقيقة'; end if;
+  if v_cutoff < 0 or v_cutoff > 168 then raise exception 'عدد ساعات غلق التسجيل لازم يكون بين 0 و 168 ساعة'; end if;
   if p_end < p_start or p_end - p_start > 60 then raise exception 'تواريخ غير صحيحة'; end if;
   if p_start_time is not null and p_end_time is not null and p_end_time <= p_start_time then
     raise exception 'وقت نهاية الفاعلية لازم يكون بعد وقت البداية';
   end if;
 
   v_late := case when p_start_time is not null then (p_start_time + make_interval(mins => v_grace))::time else null end;
-  insert into events(name, place, start_date, end_date, start_time, end_time, grace_minutes, late_time, target_scope, track_checkout, certificate_enabled, created_by)
-  values(trim(p_name), trim(coalesce(p_place, '')), p_start, p_end, p_start_time, p_end_time, v_grace, v_late, v_target, coalesce(p_checkout, false), v_cert, auth.uid())
+  insert into events(name, place, start_date, end_date, start_time, end_time, grace_minutes, late_time, target_scope, track_checkout, certificate_enabled, rsvp_cutoff_hours, created_by)
+  values(trim(p_name), trim(coalesce(p_place, '')), p_start, p_end, p_start_time, p_end_time, v_grace, v_late, v_target, coalesce(p_checkout, false), v_cert, v_cutoff, auth.uid())
   returning id into e;
 
   insert into event_days(event_id, day, certificate_enabled)
@@ -715,7 +786,7 @@ begin
   values(e, 'reminder', auth.uid(), 'manual', v_cnt)
   on conflict (event_id, kind) do update set recipient_count = excluded.recipient_count, sent_at = now();
 
-  perform log_audit('إنشاء فاعلية جديدة', trim(p_name), p_start::text || ' ← ' || p_end::text || ' • الفئة: ' || v_target);
+  perform log_audit('إنشاء فاعلية جديدة', trim(p_name), p_start::text || ' ← ' || p_end::text || ' • الفئة: ' || v_target || ' • غلق RSVP قبل ' || v_cutoff::text || ' س');
   return e;
 end $$;
 
@@ -1216,7 +1287,8 @@ $$;
 create function my_upcoming() returns table(
   day_id uuid, event_id uuid, event_name text, place text, day date, start_time time, end_time time,
   grace_minutes int, late_time time, target_scope text, track_checkout boolean, certificate_enabled boolean,
-  excuse_status text, excuse_reason text, rsvp_status text, rsvp_reason text, rsvp_at timestamptz, hours_until_start numeric
+  excuse_status text, excuse_reason text, rsvp_status text, rsvp_reason text, rsvp_at timestamptz,
+  hours_until_start numeric, rsvp_cutoff_hours int, rsvp_open boolean
 )
 language sql stable security definer set search_path=public as $$
   select
@@ -1225,7 +1297,16 @@ language sql stable security definer set search_path=public as $$
     case when x.member_id is not null then 'approved' else xr.status end,
     coalesce(x.reason, xr.reason),
     rv.status, rv.reason, rv.updated_at,
-    round((extract(epoch from ((d.day + coalesce(e.start_time, time '09:00:00'))::timestamp - (now() at time zone 'Africa/Cairo'))) / 3600.0)::numeric, 1)
+    round((extract(epoch from ((d.day + coalesce(e.start_time, time '09:00:00'))::timestamp - (now() at time zone 'Africa/Cairo'))) / 3600.0)::numeric, 1),
+    coalesce(e.rsvp_cutoff_hours, 24),
+    (
+      extract(epoch from ((d.day + coalesce(e.start_time, time '09:00:00'))::timestamp - (now() at time zone 'Africa/Cairo'))) > 0
+      and (
+        coalesce(e.rsvp_cutoff_hours, 24) = 0
+        or (extract(epoch from ((d.day + coalesce(e.start_time, time '09:00:00'))::timestamp - (now() at time zone 'Africa/Cairo'))) / 3600.0) >= coalesce(e.rsvp_cutoff_hours, 24)
+        or ((e.created_at at time zone 'Africa/Cairo') > ((d.day + coalesce(e.start_time, time '09:00:00'))::timestamp - make_interval(hours => coalesce(e.rsvp_cutoff_hours, 24))))
+      )
+    )
   from event_days d join events e on e.id = d.event_id
   left join excused x on x.day_id = d.id and x.member_id = (select auth.uid())
   left join excuse_requests xr on xr.day_id = d.id and xr.member_id = (select auth.uid())
@@ -1387,7 +1468,7 @@ begin
   select to_jsonb(e), e.target_scope into v_ev, v_scope
   from events e where e.id = p_event;
   if v_ev is null then raise exception 'الفاعلية غير موجودة'; end if;
-  if v_role = 'head' and v_scope not in ('ALL', coalesce(v_comm, '')) then
+  if v_role = 'head' and v_scope not in ('ALL', 'BOARD', coalesce(v_comm, '')) then
     raise exception 'غير مسموح بعرض كشف فاعلية لجنة أخرى';
   end if;
 
@@ -1782,7 +1863,8 @@ create function update_event(
   p_grace int default 15,
   p_target text default 'ALL',
   p_checkout boolean default false,
-  p_cert boolean default false
+  p_cert boolean default false,
+  p_rsvp_cutoff int default 24
 ) returns void
 language plpgsql security definer set search_path=public as $$
 declare
@@ -1790,6 +1872,7 @@ declare
   v_ev events;
   v_target text := coalesce(p_target, 'ALL');
   v_grace int := coalesce(p_grace, 15);
+  v_cutoff int := coalesce(p_rsvp_cutoff, 24);
   v_cert boolean;
   v_late time;
 begin
@@ -1809,6 +1892,7 @@ begin
 
   if v_target not in ('ALL', 'OC', 'HR', 'Media', 'BOARD') then raise exception 'تحديد الفئة المستهدفة غير صحيح'; end if;
   if v_grace not in (0, 15, 30) then raise exception 'وقت السماح لازم يكون 0 أو 15 أو 30 دقيقة'; end if;
+  if v_cutoff < 0 or v_cutoff > 168 then raise exception 'عدد ساعات غلق التسجيل لازم يكون بين 0 و 168 ساعة'; end if;
   if p_end < p_start or p_end - p_start > 60 then raise exception 'تواريخ غير صحيحة'; end if;
   if p_start_time is not null and p_end_time is not null and p_end_time <= p_start_time then
     raise exception 'وقت نهاية الفاعلية لازم يكون بعد وقت البداية';
@@ -1847,10 +1931,11 @@ begin
       late_time = v_late,
       target_scope = v_target,
       track_checkout = coalesce(p_checkout, false),
-      certificate_enabled = v_cert
+      certificate_enabled = v_cert,
+      rsvp_cutoff_hours = v_cutoff
   where id = p_id;
 
-  perform log_audit('تعديل فاعلية', trim(p_name), p_start::text || ' ← ' || p_end::text);
+  perform log_audit('تعديل فاعلية', trim(p_name), p_start::text || ' ← ' || p_end::text || ' • غلق RSVP قبل ' || v_cutoff::text || ' س');
 end $$;
 
 create function delete_event(p_id uuid) returns void
@@ -1929,20 +2014,23 @@ create function upsert_roster_member(
 language plpgsql security definer set search_path=public as $$
 declare
   v_comm text := nullif(trim(coalesce(p_committee, '')), '');
+  v_fac text := official_faculty(p_faculty, p_nid);
+  v_year text := official_year(p_year, official_faculty(p_faculty, p_nid));
 begin
   if coalesce(my_role(), '') <> 'high_board' then raise exception 'غير مسموح'; end if;
   if p_nid !~ '^\d{14}$' then raise exception 'الرقم القومي لازم 14 رقم'; end if;
   if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'اكتب الاسم بالكامل'; end if;
+  if trim(coalesce(p_faculty, '')) <> '' and v_fac is null then raise exception 'اختر كلية من الـ 21 كلية الرسمية لجامعة الإسكندرية'; end if;
+  if trim(coalesce(p_year, '')) <> '' and v_year is null then raise exception 'الفرقة الدراسية غير صالحة لهذه الكلية'; end if;
   if v_comm is not null and v_comm not in ('OC', 'HR', 'Media', 'High Board') then raise exception 'اللجنة غير صحيحة'; end if;
 
-  insert into roster(national_id, name, year, faculty, whatsapp, committee)
-  values(p_nid, trim(p_name), nullif(trim(coalesce(p_year, '')), ''), nullif(trim(coalesce(p_faculty, '')), ''), nullif(trim(coalesce(p_whatsapp, '')), ''), v_comm)
+  insert into roster(national_id, name, year, faculty, whatsapp, committee, created_at, updated_at)
+  values(p_nid, trim(p_name), v_year, v_fac, nullif(trim(coalesce(p_whatsapp, '')), ''), v_comm, now(), now())
   on conflict (national_id) do update
-  set name = excluded.name, year = excluded.year, faculty = excluded.faculty, whatsapp = excluded.whatsapp, committee = excluded.committee;
+  set name = excluded.name, year = excluded.year, faculty = excluded.faculty, whatsapp = excluded.whatsapp, committee = excluded.committee, updated_at = now();
 
   update profiles
-  set name = trim(p_name), year = nullif(trim(coalesce(p_year, '')), ''),
-      faculty = nullif(trim(coalesce(p_faculty, '')), ''), whatsapp = nullif(trim(coalesce(p_whatsapp, '')), ''), committee = v_comm
+  set name = trim(p_name), year = v_year, faculty = v_fac, whatsapp = nullif(trim(coalesce(p_whatsapp, '')), ''), committee = v_comm
   where national_id = p_nid;
 
   perform log_audit('إضافة/تعديل عضو Roster', trim(p_name), 'قومي: ' || p_nid || ' • لجنة: ' || coalesce(v_comm, 'بدون'));
@@ -2046,32 +2134,38 @@ language plpgsql security definer set search_path=public as $$
 declare
   v_role text := my_role(); v_comm text := my_committee(); v_name text;
   v_day date; v_start_time time; v_scope text; v_ev_id uuid; v_ev_name text; v_created_at timestamptz;
-  v_start_ts timestamp; v_hours_left numeric; v_before_24 boolean; v_short_notice boolean;
+  v_cutoff int := 24;
+  v_start_ts timestamp; v_hours_left numeric; v_before_cutoff boolean; v_short_notice boolean;
   v_clean_reason text := nullif(trim(coalesce(p_reason, '')), '');
   cairo timestamp := now() at time zone 'Africa/Cairo';
+  v_cutoff_msg text;
 begin
   if v_role is null then raise exception 'حسابك غير مفعل'; end if;
   if p_status not in ('going', 'late', 'absent') then raise exception 'اختيار الموقف غير صحيح'; end if;
-  select ed.day, e.start_time, e.target_scope, e.id, e.name, e.created_at into v_day, v_start_time, v_scope, v_ev_id, v_ev_name, v_created_at
+  select ed.day, e.start_time, e.target_scope, e.id, e.name, e.created_at, coalesce(e.rsvp_cutoff_hours, 24)
+  into v_day, v_start_time, v_scope, v_ev_id, v_ev_name, v_created_at, v_cutoff
   from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
   if not found then raise exception 'يوم الفاعلية غير موجود'; end if;
   if not member_in_event(v_role, v_comm, v_scope) then raise exception 'هذه الفاعلية غير مخصصة لك أو للجنتك'; end if;
 
   v_start_ts := (v_day + coalesce(v_start_time, time '09:00:00'))::timestamp;
   v_hours_left := extract(epoch from (v_start_ts - cairo)) / 3600.0;
-  v_before_24 := (v_hours_left >= 24.0);
-  v_short_notice := ((v_created_at at time zone 'Africa/Cairo') > (v_start_ts - interval '24 hours'));
   if v_hours_left <= 0 then raise exception 'بدأت الفاعلية بالفعل — انتهى وقت تسجيل الموقف المسبق'; end if;
-  if p_status in ('late', 'absent') then
-    if length(coalesce(v_clean_reason, '')) < 3 then raise exception 'اكتب سبب التأخير أو الغياب بوضوح (3 أحرف على الأقل)'; end if;
-    if not v_before_24 and not v_short_notice then raise exception 'انتهى ميعاد تسجيل عذر الغياب أو التأخير (يجب التفاعل قبل بداية الفاعلية بـ 24 ساعة على الأقل حتى يُقبل منك)'; end if;
+  v_before_cutoff := (v_cutoff = 0 or v_hours_left >= v_cutoff);
+  v_short_notice := (v_cutoff > 0 and (v_created_at at time zone 'Africa/Cairo') > (v_start_ts - make_interval(hours => v_cutoff)));
+  if not v_before_cutoff and not v_short_notice then
+    raise exception 'انتهى ميعاد التسجيل في الفاعلية (يُغلق التسجيل قبل بداية الفاعلية بـ % ساعة)', v_cutoff;
+  end if;
+  if p_status in ('late', 'absent') and length(coalesce(v_clean_reason, '')) < 3 then
+    raise exception 'اكتب سبب التأخير أو الغياب بوضوح (3 أحرف على الأقل)';
   end if;
 
   insert into event_rsvps(day_id, member_id, status, reason, submitted_before_24h, updated_at)
-  values(p_day, auth.uid(), p_status, case when p_status = 'going' then null else v_clean_reason end, v_before_24, now())
+  values(p_day, auth.uid(), p_status, case when p_status = 'going' then null else v_clean_reason end, v_before_cutoff, now())
   on conflict (day_id, member_id) do update
   set status = excluded.status, reason = excluded.reason, submitted_before_24h = excluded.submitted_before_24h, updated_at = now();
 
+  v_cutoff_msg := case when v_cutoff = 0 then 'قبل البداية' else 'قبل البداية بـ ' || v_cutoff::text || ' س' end;
   select name into v_name from profiles where id = auth.uid();
   if p_status = 'absent' then
     insert into excuse_requests(day_id, member_id, reason, status, reviewed_by, reviewed_at)
@@ -2079,7 +2173,7 @@ begin
     on conflict (day_id, member_id) do update set reason = excluded.reason, status = 'pending', reviewed_by = null, reviewed_at = null;
     insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label, event_id, day_id)
     select p.id, 'request', '❌ اعتذار مسبق (RSVP) — ' || coalesce(v_name, 'عضو'),
-      'أعلن ' || coalesce(v_name, 'عضو') || ' (لجنة ' || coalesce(v_comm, 'الفريق') || ') عدم حضوره لـ «' || v_ev_name || '» (' || v_day::text || ') قبل الميعاد بـ 24+ ساعة. السبب: ' || v_clean_reason,
+      'أعلن ' || coalesce(v_name, 'عضو') || ' (لجنة ' || coalesce(v_comm, 'الفريق') || ') عدم حضوره لـ «' || v_ev_name || '» (' || v_day::text || ' — ' || v_cutoff_msg || '). السبب: ' || v_clean_reason,
       'report', 'report', '📋 مراجعة طلب العذر الآن', v_ev_id, p_day
     from profiles p where p.status = 'approved' and (p.role = 'high_board' or (p.role = 'head' and p.committee = v_comm));
   elsif p_status = 'late' then
@@ -2102,10 +2196,10 @@ declare
   v_day_row record; v_members jsonb; v_summary jsonb;
 begin
   if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
-  select ed.id as day_id, ed.day, e.id as event_id, e.name as event_name, e.place, e.start_time, e.end_time, e.target_scope
+  select ed.id as day_id, ed.day, e.id as event_id, e.name as event_name, e.place, e.start_time, e.end_time, e.target_scope, coalesce(e.rsvp_cutoff_hours, 24) as rsvp_cutoff_hours
   into v_day_row from event_days ed join events e on e.id = ed.event_id where ed.id = p_day;
   if not found then raise exception 'اليوم غير موجود'; end if;
-  if v_role = 'head' and v_day_row.target_scope not in ('ALL', coalesce(v_comm, '')) then
+  if v_role = 'head' and v_day_row.target_scope not in ('ALL', 'BOARD', coalesce(v_comm, '')) then
     raise exception 'غير مسموح بعرض مواقف فاعلية لجنة أخرى';
   end if;
   with scoped as (
@@ -2347,20 +2441,20 @@ begin
   for v_ev in
     select e.*, (select ed.id from event_days ed where ed.event_id = e.id order by ed.day asc limit 1) as first_day_id
     from events e
-    where (e.start_date + coalesce(e.start_time, time '09:00:00'))::timestamp > (cairo + interval '24 hours')
-      and (e.start_date + coalesce(e.start_time, time '09:00:00'))::timestamp <= (cairo + interval '48 hours')
+    where (e.start_date + coalesce(e.start_time, time '09:00:00'))::timestamp > (cairo + make_interval(hours => coalesce(e.rsvp_cutoff_hours, 24)))
+      and (e.start_date + coalesce(e.start_time, time '09:00:00'))::timestamp <= (cairo + make_interval(hours => coalesce(e.rsvp_cutoff_hours, 24) + 24))
   loop
     if v_ev.first_day_id is null then continue; end if;
     insert into event_dispatches(event_id, kind, sent_by, mode, recipient_count) values(v_ev.id, 'rsvp_24h', null, 'auto', 0) on conflict (event_id, kind) do nothing;
     if found then
       with rec as (
-        select p.id as uid, p.name, p.committee from profiles p where p.status = 'approved' and member_in_event(p.role, p.committee, v_ev.target_scope)
+        select p.id as uid, p.name, p.committee from profiles p where p.status = 'approved' and is_evaluated_member(p.role, p.committee) and member_in_event(p.role, p.committee, v_ev.target_scope)
           and not exists (select 1 from event_rsvps rv where rv.day_id = v_ev.first_day_id and rv.member_id = p.id)
       ),
       ins as (
         insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label, event_id, day_id)
-        select r.uid, 'reminder', '⏳ سجّل موقف حضورك في «' || v_ev.name || '» قبل 24 ساعة',
-          'أهلاً يا ' || coalesce(r.name, 'بطل') || ' (لجنة ' || coalesce(r.committee, 'الفريق') || ') ⚠️ لم تسجل موقفك من فاعلية «' || v_ev.name || '» (' || v_ev.start_date::text || ') بعد! لازم تختار (هحضر / هحضر متأخر بعذر / مش هحضر بسبب) قبل بداية الفاعلية بـ 24 ساعة حتى يُقبل منك.',
+        select r.uid, 'reminder', '⏳ سجّل موقف حضورك في «' || v_ev.name || '»',
+          'أهلاً يا ' || coalesce(r.name, 'بطل') || ' (لجنة ' || coalesce(r.committee, 'الفريق') || ') ⚠️ لم تسجل موقفك من فاعلية «' || v_ev.name || '» (' || v_ev.start_date::text || ') بعد! لازم تختار (هحضر / هحضر متأخر بعذر / مش هحضر بسبب) ' || case when coalesce(v_ev.rsvp_cutoff_hours, 24) = 0 then 'قبل بداية الفاعلية' else 'قبل بداية الفاعلية بـ ' || coalesce(v_ev.rsvp_cutoff_hours, 24)::text || ' ساعة' end || ' حتى لا يُغلق التسجيل.',
           'calendar', 'home', '🗓️ افتح الكالندر وسجّل موقفك', v_ev.id, v_ev.first_day_id
         from rec r returning id
       ) select count(*) into v_cnt from ins;
@@ -2463,7 +2557,7 @@ begin
   if p_event_id is not null then
     select * into v_ev from events where id = p_event_id;
     if not found then return; end if;
-    if v_role = 'head' and v_ev.target_scope not in ('ALL', coalesce(v_comm, '')) then
+    if v_role = 'head' and v_ev.target_scope not in ('ALL', 'BOARD', coalesce(v_comm, '')) then
       raise exception 'غير مسموح بإرسال إشعار لفاعلية لجنة أخرى';
     end if;
     v_dl := case when v_ev.late_time is not null then left(v_ev.late_time::text, 5) else null end;
@@ -2492,19 +2586,19 @@ begin
       return query
       with rec as (
         select p.id as uid, p.name, p.committee from profiles p
-        where p.status = 'approved' and member_in_event(p.role, p.committee, v_ev.target_scope) and (v_role = 'high_board' or p.committee = v_comm)
+        where p.status = 'approved' and is_evaluated_member(p.role, p.committee) and member_in_event(p.role, p.committee, v_ev.target_scope) and (v_role = 'high_board' or p.committee = v_comm)
           and not exists (select 1 from event_rsvps rv where rv.day_id = v_first_day and rv.member_id = p.id)
       ),
       ins as (
         insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label, event_id, day_id)
-        select r.uid, 'reminder', '⏳ سجّل موقف حضورك في «' || v_ev.name || '» قبل 24 ساعة',
-          'أهلاً يا ' || coalesce(r.name, 'بطل') || ' (لجنة ' || coalesce(r.committee, 'الفريق') || ') ⚠️ لم تسجل موقفك من فاعلية «' || v_ev.name || '» (' || v_ev.start_date::text || ') بعد! لازم تختار (هحضر / هحضر متأخر بعذر / مش هحضر بسبب) قبل بداية الفاعلية بـ 24 ساعة حتى يُقبل منك.',
+        select r.uid, 'reminder', '⏳ سجّل موقف حضورك في «' || v_ev.name || '»',
+          'أهلاً يا ' || coalesce(r.name, 'بطل') || ' (لجنة ' || coalesce(r.committee, 'الفريق') || ') ⚠️ لم تسجل موقفك من فاعلية «' || v_ev.name || '» (' || v_ev.start_date::text || ') بعد! لازم تختار (هحضر / هحضر متأخر بعذر / مش هحضر بسبب) ' || case when coalesce(v_ev.rsvp_cutoff_hours, 24) = 0 then 'قبل بداية الفاعلية' else 'قبل بداية الفاعلية بـ ' || coalesce(v_ev.rsvp_cutoff_hours, 24)::text || ' ساعة' end || ' حتى لا يُغلق التسجيل.',
           'calendar', 'home', '🗓️ افتح الكالندر وسجّل موقفك', p_event_id, v_first_day
         from rec r returning id, user_id, title, body
       ) select ps.endpoint, ps.p256dh, ps.auth, i.title, i.body, '/?notif=' || i.id::text from ins i join push_subscriptions ps on ps.user_id = i.user_id;
       select count(*) into v_cnt from notifications where event_id = p_event_id and day_id = v_first_day and kind = 'reminder' and created_at = now();
       update event_dispatches set recipient_count = v_cnt where event_id = p_event_id and kind = 'rsvp_24h';
-      perform log_audit('تنبيه من لم يسجل موقفه (24 ساعة)', v_ev.name, 'المستلمون: ' || v_cnt::text);
+      perform log_audit('تنبيه من لم يسجل موقفه', v_ev.name, 'المستلمون: ' || v_cnt::text);
       return;
     end if;
 
@@ -2812,7 +2906,9 @@ revoke execute on function register_profile(text) from public, anon;
 revoke execute on function submit_registration_request(text, text, text, text, text, text) from public, anon;
 revoke execute on function review_registration_request(uuid, boolean) from public, anon;
 revoke execute on function update_national_id(uuid, text) from public, anon;
-revoke execute on function create_event(text, text, date, date, time, time, int, text, boolean, boolean) from public, anon;
+revoke execute on function create_event(text, text, date, date, time, time, int, text, boolean, boolean, int) from public, anon;
+revoke execute on function official_faculty(text, text) from public, anon;
+revoke execute on function official_year(text, text) from public, anon;
 revoke execute on function toggle_day_certificate(uuid, boolean) from public, anon;
 revoke execute on function new_qr(uuid, text) from public, anon;
 revoke execute on function scan(text, text) from public, anon;
@@ -2835,7 +2931,7 @@ revoke execute on function my_upcoming() from public, anon;
 revoke execute on function scan_member_card(uuid, text, text) from public, anon;
 revoke execute on function event_report(uuid) from public, anon;
 revoke execute on function log_audit(text, text, text) from public, anon, authenticated;
-revoke execute on function update_event(uuid, text, text, date, date, time, time, int, text, boolean, boolean) from public, anon;
+revoke execute on function update_event(uuid, text, text, date, date, time, time, int, text, boolean, boolean, int) from public, anon;
 revoke execute on function delete_event(uuid) from public, anon;
 revoke execute on function bulk_manual_attendance(uuid, uuid[], text) from public, anon;
 revoke execute on function delete_attendance(uuid, uuid) from public, anon;
@@ -2893,7 +2989,7 @@ grant execute on function staff_broadcasts() to authenticated;
 grant execute on function broadcast_stats(uuid) to authenticated;
 grant execute on function process_auto_event_messages() to authenticated;
 grant execute on function dispatch_event_message(text, uuid) to authenticated;
-grant execute on function update_event(uuid, text, text, date, date, time, time, int, text, boolean, boolean) to authenticated;
+grant execute on function update_event(uuid, text, text, date, date, time, time, int, text, boolean, boolean, int) to authenticated;
 grant execute on function delete_event(uuid) to authenticated;
 grant execute on function bulk_manual_attendance(uuid, uuid[], text) to authenticated;
 grant execute on function delete_attendance(uuid, uuid) to authenticated;
@@ -2932,7 +3028,9 @@ grant execute on function register_profile(text) to authenticated;
 grant execute on function submit_registration_request(text, text, text, text, text, text) to authenticated;
 grant execute on function review_registration_request(uuid, boolean) to authenticated;
 grant execute on function update_national_id(uuid, text) to authenticated;
-grant execute on function create_event(text, text, date, date, time, time, int, text, boolean, boolean) to authenticated;
+grant execute on function create_event(text, text, date, date, time, time, int, text, boolean, boolean, int) to authenticated;
+grant execute on function official_faculty(text, text) to authenticated;
+grant execute on function official_year(text, text) to authenticated;
 grant execute on function toggle_day_certificate(uuid, boolean) to authenticated;
 grant execute on function new_qr(uuid, text) to authenticated;
 grant execute on function scan(text, text) to authenticated;

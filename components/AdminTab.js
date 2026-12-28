@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
 import { exportXlsx, readTableFile } from './excel';
-import { ACC_ST, COMMS, dig, exportAuditExcel, exportRosterExcel, fmt, triggerPush } from './utils';
+import { ACC_ST, COMMS, OFFICIAL_FACULTIES, dig, exportAuditExcel, exportRosterExcel, fmt, getYearOptions, normalizeFaculty, normalizeYear, triggerPush } from './utils';
 import { MemberLine, Tag } from './ui';
 import { Icon } from './Icons';
 
@@ -101,8 +101,8 @@ export function Admin({ say, onChanged, ask, liveTick }) {
   const downloadTemplate = async () => {
     const aoa = [
       ['الاسم', 'الفرقة', 'الكلية', 'الرقم القومي', 'رقم الواتساب', 'اللجنة'],
-      ['أحمد محمد علي', 'الثالثة', 'الهندسة', '30201010203040', '01012345678', 'OC'],
-      ['سارة محمود حسن', 'الثانية', 'الآداب', '30305050204050', '01123456789', 'HR']
+      ['أحمد محمد علي', 'الفرقة الثالثة', 'الهندسة', '30201010203040', '01012345678', 'OC'],
+      ['سارة محمود حسن', 'الفرقة الثانية', 'الاداب', '30305050204050', '01123456789', 'HR']
     ];
     await exportXlsx('نموذج-استيراد-الأعضاء.xlsx', 'الأعضاء', aoa);
     say('تم تحميل نموذج Excel الجاهز ✅');
@@ -115,14 +115,19 @@ export function Admin({ say, onChanged, ask, liveTick }) {
       const j = await readTableFile(f);
       const g = (o, ...k) => { for (const x of k) if (String(o[x] || '').trim()) return String(o[x]).trim(); return ''; };
       const cm = { oc: 'OC', hr: 'HR', media: 'Media', 'high board': 'High Board', high_board: 'High Board', hb: 'High Board' };
-      const rows = j.map(o => ({
-        national_id: dig(g(o, 'الرقم القومي', 'الرقم القومى', 'national_id')),
-        name: g(o, 'الاسم', 'name'),
-        year: g(o, 'الفرقة'),
-        faculty: g(o, 'الكلية'),
-        whatsapp: dig(g(o, 'رقم الواتساب', 'الواتساب')),
-        committee: cm[g(o, 'اللجنة', 'committee').toLowerCase()] || null
-      })).filter(r => /^\d{14}$/.test(r.national_id) && r.name);
+      const rows = j.map(o => {
+        const nid = dig(g(o, 'الرقم القومي', 'الرقم القومى', 'national_id'));
+        const normFac = normalizeFaculty(g(o, 'الكلية'), nid);
+        const normYr = normalizeYear(g(o, 'الفرقة'), normFac, nid);
+        return {
+          national_id: nid,
+          name: g(o, 'الاسم', 'name'),
+          year: normYr === 'غير محددة' ? '' : normYr,
+          faculty: normFac === 'غير محددة' ? '' : normFac,
+          whatsapp: dig(g(o, 'رقم الواتساب', 'الواتساب')),
+          committee: cm[g(o, 'اللجنة', 'committee').toLowerCase()] || null
+        };
+      }).filter(r => /^\d{14}$/.test(r.national_id) && r.name);
       if (rows.length === 0) {
         say('لم يتم العثور على صفوف صالحة (تأكد من أسماء الأعمدة والرقم القومي 14 رقم)');
       } else {
@@ -317,12 +322,25 @@ export function Admin({ say, onChanged, ask, liveTick }) {
             <input value={rf.name} onChange={e => setRf({ ...rf, name: e.target.value })} />
             <div className="grid-2">
               <div>
-                <label>الكلية</label>
-                <input value={rf.faculty} onChange={e => setRf({ ...rf, faculty: e.target.value })} />
+                <label>الكلية (21 كلية رسمية)</label>
+                <select
+                  value={rf.faculty}
+                  onChange={e => {
+                    const fac = e.target.value;
+                    const valid = getYearOptions(fac);
+                    setRf(prev => ({ ...prev, faculty: fac, year: valid.includes(prev.year) ? prev.year : '' }));
+                  }}
+                >
+                  <option value="">بدون / اختر الكلية…</option>
+                  {OFFICIAL_FACULTIES.map(fc => <option key={fc} value={fc}>{fc}</option>)}
+                </select>
               </div>
               <div>
-                <label>الفرقة</label>
-                <input value={rf.year} onChange={e => setRf({ ...rf, year: e.target.value })} />
+                <label>الفرقة الدراسية</label>
+                <select value={rf.year} onChange={e => setRf({ ...rf, year: e.target.value })}>
+                  <option value="">اختر الفرقة…</option>
+                  {getYearOptions(rf.faculty).map(yr => <option key={yr} value={yr}>{yr}</option>)}
+                </select>
               </div>
             </div>
             <div className="grid-2">
@@ -384,11 +402,15 @@ export function Admin({ say, onChanged, ask, liveTick }) {
                     type="button"
                     className="btn sm ghost"
                     onClick={() => {
+                      const normFacRaw = normalizeFaculty(r.faculty, r.national_id);
+                      const facVal = OFFICIAL_FACULTIES.includes(normFacRaw) ? normFacRaw : '';
+                      const normYrRaw = normalizeYear(r.year, facVal, r.national_id);
+                      const yrVal = getYearOptions(facVal).includes(normYrRaw) ? normYrRaw : '';
                       setRf({
                         national_id: r.national_id,
                         name: r.name || '',
-                        faculty: r.faculty || '',
-                        year: r.year || '',
+                        faculty: facVal,
+                        year: yrVal,
                         whatsapp: r.whatsapp || '',
                         committee: r.committee || ''
                       });
