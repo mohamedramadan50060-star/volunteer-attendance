@@ -15,20 +15,28 @@ export function Admin({ say, onChanged, ask, liveTick }) {
   const [logAction, setLogAction] = useState('');
   const [rf, setRf] = useState({ national_id: '', name: '', faculty: '', year: '', whatsapp: '', committee: 'OC' });
   const [savingRoster, setSavingRoster] = useState(false);
+  const [syncingRoster, setSyncingRoster] = useState(false);
 
   const load = useCallback(async () => {
-    const [{ data: users }, { data: requests }, { data: rList }, { data: aLogs }] = await Promise.all([
+    const [
+      { data: users, error: uErr },
+      { data: requests, error: reqErr },
+      { data: rList, error: rErr },
+      { data: aLogs, error: lErr }
+    ] = await Promise.all([
       sb.from('profiles').select('*').order('status', { ascending: false }).order('created_at', { ascending: false }),
       sb.from('registration_requests').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
       sb.rpc('roster_directory'),
       sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(120)
     ]);
-    setU(users || []);
-    setReqs(requests || []);
-    setRoster(Array.isArray(rList) ? rList : []);
-    setLogs(aLogs || []);
+    const err = uErr || reqErr || rErr || lErr;
+    if (err && say) say(err.message);
+    if (Array.isArray(users)) setU(users);
+    if (Array.isArray(requests)) setReqs(requests);
+    if (Array.isArray(rList)) setRoster(rList);
+    if (Array.isArray(aLogs)) setLogs(aLogs);
     onChanged && onChanged('high_board');
-  }, [onChanged]);
+  }, [onChanged, say]);
 
   useEffect(() => { load(); }, [load, liveTick]);
 
@@ -150,6 +158,20 @@ export function Admin({ say, onChanged, ask, liveTick }) {
       load();
     } finally {
       setSavingRoster(false);
+    }
+  };
+
+  const syncFromAccounts = async () => {
+    if (syncingRoster) return;
+    setSyncingRoster(true);
+    try {
+      const { data, error } = await sb.rpc('sync_accounts_to_roster');
+      if (error) return say(error.message);
+      const res = data || {};
+      say(`تم سحب ومزامنة بيانات الحسابات ✅ (إجمالي ${res.total || 0} • إضافة ${res.inserted || 0} • تحديث ${res.updated_roster || 0})`);
+      load();
+    } finally {
+      setSyncingRoster(false);
     }
   };
 
@@ -324,13 +346,23 @@ export function Admin({ say, onChanged, ask, liveTick }) {
           <div className="card">
             <div className="row" style={{ paddingTop: 0 }}>
               <b>أعضاء قاعدة البيانات ({filteredRoster.length})</b>
-              <button
-                type="button"
-                className="btn sm green"
-                onClick={() => exportRosterExcel(filteredRoster, say)}
-              >
-                <Icon name="excel" size={14} /> تصدير قاعدة البيانات Excel
-              </button>
+              <div className="gap">
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  disabled={syncingRoster}
+                  onClick={syncFromAccounts}
+                >
+                  <Icon name="refresh" size={14} /> {syncingRoster ? 'جاري السحب…' : 'سحب بيانات الحسابات'}
+                </button>
+                <button
+                  type="button"
+                  className="btn sm green"
+                  onClick={() => exportRosterExcel(filteredRoster, say)}
+                >
+                  <Icon name="excel" size={14} /> تصدير قاعدة البيانات Excel
+                </button>
+              </div>
             </div>
             <input
               placeholder="ابحث بالاسم أو الرقم القومي أو اللجنة…"

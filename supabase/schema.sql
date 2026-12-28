@@ -6,6 +6,7 @@ create table roster(
   faculty text,
   whatsapp text,
   committee text check (committee in ('OC','HR','Media','High Board')),
+  created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
 
@@ -413,6 +414,9 @@ create index idx_complaints_status on complaints(status);
 alter table complaints enable row level security;
 create policy cmp_sel on complaints for select to authenticated
   using (my_role() = 'high_board' or (my_role() = 'head' and committee = my_committee() and hb_only = false));
+create policy qrt_deny on qr_tokens for all to authenticated
+  using (false) with check (false);
+
 create policy n_del on notifications for delete to authenticated
   using (user_id = (select auth.uid()));
 
@@ -516,6 +520,12 @@ exception when unique_violation then
   raise exception 'هذا الرقم القومي أو الحساب مسجل بالفعل';
 end $$;
 
+create function is_arabic_full_name(p_name text) returns boolean
+language sql immutable set search_path=public as $$
+  select trim(coalesce(p_name, '')) ~ '^[ء-يأإآؤئىةـ\s]+$'
+     and coalesce(array_length(regexp_split_to_array(trim(coalesce(p_name, '')), '\s+'), 1), 0) >= 2
+$$;
+
 create function submit_registration_request(
   p_nid text,
   p_name text,
@@ -527,10 +537,13 @@ create function submit_registration_request(
 language plpgsql security definer set search_path=public as $$
 declare
   v_email text;
+  v_clean_name text := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
 begin
   if auth.uid() is null then raise exception 'يجب تسجيل الدخول أولاً'; end if;
   if p_nid !~ '^\d{14}$' then raise exception 'الرقم القومي لازم 14 رقم'; end if;
-  if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'اكتب الاسم بالكامل'; end if;
+  if not is_arabic_full_name(v_clean_name) then
+    raise exception 'يجب كتابة الاسم بالكامل باللغة العربية فقط (ثنائي على الأقل وبدون حروف إنجليزية أو أرقام)';
+  end if;
   if p_committee is not null and p_committee not in ('OC', 'HR', 'Media', 'High Board') then
     raise exception 'اختر اللجنة';
   end if;
@@ -542,7 +555,7 @@ begin
   end if;
   select email into v_email from auth.users where id = auth.uid();
   insert into registration_requests(id, national_id, email, name, year, faculty, whatsapp, committee, status, reviewed_by, reviewed_at)
-  values(auth.uid(), p_nid, v_email, trim(p_name), trim(p_year), trim(p_faculty), trim(p_whatsapp), p_committee, 'pending', null, null)
+  values(auth.uid(), p_nid, v_email, v_clean_name, trim(p_year), trim(p_faculty), trim(p_whatsapp), p_committee, 'pending', null, null)
   on conflict (id) do update
   set national_id = excluded.national_id,
       email = excluded.email,
@@ -555,8 +568,8 @@ begin
       reviewed_by = null,
       reviewed_at = null;
   insert into notifications(user_id, kind, title, body, action_type, action_tab, action_label)
-  select p.id, 'request', '🔔 طلب انضمام جديد — ' || trim(p_name),
-    'سجّل ' || trim(p_name) || ' (لجنة ' || coalesce(p_committee, '—') || ' • كلية ' || coalesce(trim(p_faculty), '—') || ') لأول مرة وينتظر إضافته وقبوله من تبويب الإدارة.',
+  select p.id, 'request', '🔔 طلب انضمام جديد — ' || v_clean_name,
+    'سجّل ' || v_clean_name || ' (لجنة ' || coalesce(p_committee, '—') || ' • كلية ' || coalesce(trim(p_faculty), '—') || ') لأول مرة وينتظر إضافته وقبوله من تبويب الإدارة.',
     'admin', 'admin', '👥 مراجعة وقبول الطلب'
   from profiles p where p.status = 'approved' and p.role = 'high_board';
 
@@ -2013,13 +2026,17 @@ begin
       and (nullif(trim(coalesce(x->>'committee', '')), '') is null or trim(x->>'committee') in ('OC', 'HR', 'Media', 'High Board'))
   ),
   up as (
-    insert into roster(national_id, name, year, faculty, whatsapp, committee)
-    select national_id, name, year, faculty, whatsapp, committee from src
+    insert into roster(national_id, name, year, faculty, whatsapp, committee, created_at, updated_at)
+    select national_id, name, year, faculty, whatsapp, committee, now(), now() from src
     on conflict (national_id) do update
-    set name = excluded.name, year = excluded.year, faculty = excluded.faculty, whatsapp = excluded.whatsapp, committee = excluded.committee
+    set name = excluded.name, year = coalesce(excluded.year, roster.year), faculty = coalesce(excluded.faculty, roster.faculty), whatsapp = coalesce(excluded.whatsapp, roster.whatsapp), committee = coalesce(excluded.committee, roster.committee), updated_at = now()
     returning national_id
   )
   select count(*) into v_cnt from up;
+  update profiles p
+  set name = r.name, year = coalesce(r.year, p.year), faculty = coalesce(r.faculty, p.faculty), whatsapp = coalesce(r.whatsapp, p.whatsapp), committee = coalesce(r.committee, p.committee)
+  from roster r
+  where p.national_id = r.national_id and exists (select 1 from jsonb_array_elements(p_rows) x where trim(coalesce(x->>'national_id', '')) = r.national_id);
   perform log_audit('استيراد شيت Roster (Excel)', 'قاعدة البيانات', 'عدد الأعضاء المستوردين/المحدّثين: ' || v_cnt::text);
   return v_cnt;
 end $$;
@@ -2610,13 +2627,81 @@ begin
   if coalesce(my_role(), '') <> 'high_board' then raise exception 'غير مسموح'; end if;
   return coalesce((
     select jsonb_agg(row_to_json(t)) from (
-      select r.national_id, coalesce(nullif(trim(p.name), ''), r.name) as name,
-        coalesce(nullif(trim(p.year), ''), r.year) as year, coalesce(nullif(trim(p.faculty), ''), r.faculty) as faculty,
-        coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(r.whatsapp), '')) as whatsapp,
-        coalesce(p.committee, r.committee) as committee, coalesce(p.role, 'member') as role,
-        case when p.id is null then 'unregistered' else p.status end as account_status,
-        greatest(coalesce(r.updated_at, r.created_at), coalesce(p.updated_at, p.created_at), r.created_at) as updated_at
-      from roster r left join profiles p on p.national_id = r.national_id order by coalesce(nullif(trim(p.name), ''), r.name) asc
+      with merged as (
+        select coalesce(r.national_id, p.national_id) as national_id,
+          coalesce(nullif(trim(p.name), ''), r.name) as name,
+          coalesce(nullif(trim(p.year), ''), r.year) as year,
+          coalesce(nullif(trim(p.faculty), ''), r.faculty) as faculty,
+          coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(r.whatsapp), '')) as whatsapp,
+          coalesce(p.committee, r.committee) as committee, coalesce(p.role, 'member') as role,
+          case when p.id is null then 'unregistered' else p.status end as account_status,
+          greatest(coalesce(r.updated_at, r.created_at, now()), coalesce(p.updated_at, p.created_at, now())) as updated_at
+        from roster r full outer join profiles p on p.national_id = r.national_id
+      )
+      select * from merged order by name asc nulls last
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+create function sync_accounts_to_roster() returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare v_ins int := 0; v_upd_roster int := 0; v_upd_prof int := 0; v_total int := 0;
+begin
+  if auth.uid() is not null and coalesce(my_role(), '') <> 'high_board' then raise exception 'غير مسموح'; end if;
+  with ins as (
+    insert into roster(national_id, name, year, faculty, whatsapp, committee, created_at, updated_at)
+    select p.national_id, coalesce(nullif(trim(p.name), ''), 'عضو'), nullif(trim(coalesce(p.year, '')), ''), nullif(trim(coalesce(p.faculty, '')), ''), nullif(trim(coalesce(p.whatsapp, '')), ''), p.committee, coalesce(p.created_at, now()), coalesce(p.updated_at, p.created_at, now())
+    from profiles p where not exists (select 1 from roster r where r.national_id = p.national_id)
+    on conflict (national_id) do nothing returning national_id
+  ) select count(*) into v_ins from ins;
+  with src as (
+    select p.national_id, coalesce(nullif(trim(p.name), ''), nullif(trim(rr.name), '')) as s_name, coalesce(nullif(trim(p.year), ''), nullif(trim(rr.year), '')) as s_year,
+      coalesce(nullif(trim(p.faculty), ''), nullif(trim(rr.faculty), '')) as s_faculty, coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(rr.whatsapp), '')) as s_wa,
+      coalesce(p.committee, rr.committee) as s_comm, coalesce(p.updated_at, p.created_at, now()) as s_ts
+    from profiles p left join registration_requests rr on rr.id = p.id
+  ),
+  upd_r as (
+    update roster r set name = coalesce(s.s_name, r.name), year = coalesce(s.s_year, r.year), faculty = coalesce(s.s_faculty, r.faculty), whatsapp = coalesce(s.s_wa, r.whatsapp), committee = coalesce(s.s_comm, r.committee), updated_at = greatest(coalesce(r.updated_at, now()), s.s_ts)
+    from src s where r.national_id = s.national_id
+      and (r.name is distinct from coalesce(s.s_name, r.name) or r.year is distinct from coalesce(s.s_year, r.year) or r.faculty is distinct from coalesce(s.s_faculty, r.faculty) or r.whatsapp is distinct from coalesce(s.s_wa, r.whatsapp) or r.committee is distinct from coalesce(s.s_comm, r.committee))
+    returning r.national_id
+  ) select count(*) into v_upd_roster from upd_r;
+  with upd_p as (
+    update profiles p set name = coalesce(nullif(trim(p.name), ''), r.name), year = coalesce(nullif(trim(p.year), ''), r.year), faculty = coalesce(nullif(trim(p.faculty), ''), r.faculty), whatsapp = coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(r.whatsapp), '')), committee = coalesce(p.committee, r.committee)
+    from roster r where p.national_id = r.national_id
+      and (nullif(trim(coalesce(p.name, '')), '') is null and nullif(trim(coalesce(r.name, '')), '') is not null or nullif(trim(coalesce(p.year, '')), '') is null and nullif(trim(coalesce(r.year, '')), '') is not null or nullif(trim(coalesce(p.faculty, '')), '') is null and nullif(trim(coalesce(r.faculty, '')), '') is not null or nullif(trim(coalesce(p.whatsapp, '')), '') is null and nullif(trim(coalesce(r.whatsapp, '')), '') is not null or p.committee is null and r.committee is not null)
+    returning p.id
+  ) select count(*) into v_upd_prof from upd_p;
+  select count(*) into v_total from roster;
+  if auth.uid() is not null then perform log_audit('مزامنة وسحب الحسابات لقاعدة البيانات', 'Roster', 'إضافة: ' || v_ins || ' • تحديث Roster: ' || v_upd_roster || ' • استكمال حسابات: ' || v_upd_prof); end if;
+  return jsonb_build_object('inserted', v_ins, 'updated_roster', v_upd_roster, 'updated_profiles', v_upd_prof, 'total', v_total);
+end $$;
+
+create function team_demographics() returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+declare v_role text := my_role(); v_comm text := case when my_role() = 'head' then my_committee() else null end; v_today date := (now() at time zone 'Africa/Cairo')::date;
+begin
+  if coalesce(v_role, '') not in ('head', 'high_board') then raise exception 'غير مسموح'; end if;
+  return coalesce((
+    select jsonb_agg(row_to_json(t)) from (
+      with base as (
+        select coalesce(r.national_id, p.national_id) as national_id, coalesce(nullif(trim(p.name), ''), r.name) as name,
+          coalesce(p.committee, r.committee, 'بدون لجنة') as committee, coalesce(p.role, 'member') as role,
+          coalesce(nullif(trim(p.faculty), ''), nullif(trim(r.faculty), ''), '') as faculty,
+          coalesce(nullif(trim(p.year), ''), nullif(trim(r.year), ''), '') as year,
+          coalesce(nullif(trim(p.whatsapp), ''), nullif(trim(r.whatsapp), ''), '') as whatsapp,
+          case when p.id is null then 'unregistered' else p.status end as account_status,
+          case when coalesce(r.national_id, p.national_id) ~ '^[23]\d{13}$' and substring(coalesce(r.national_id, p.national_id), 4, 2)::int between 1 and 12 and substring(coalesce(r.national_id, p.national_id), 6, 2)::int between 1 and 31
+            then make_date(case when left(coalesce(r.national_id, p.national_id), 1) = '2' then 1900 else 2000 end + substring(coalesce(r.national_id, p.national_id), 2, 2)::int,
+              substring(coalesce(r.national_id, p.national_id), 4, 2)::int,
+              least(substring(coalesce(r.national_id, p.national_id), 6, 2)::int, extract(day from (date_trunc('month', make_date(case when left(coalesce(r.national_id, p.national_id), 1) = '2' then 1900 else 2000 end + substring(coalesce(r.national_id, p.national_id), 2, 2)::int, substring(coalesce(r.national_id, p.national_id), 4, 2)::int, 1)) + interval '1 month - 1 day'))::int))
+            else null end as birth_date
+        from roster r full outer join profiles p on p.national_id = r.national_id
+        where v_role = 'high_board' or coalesce(p.committee, r.committee) = v_comm
+      )
+      select national_id, name, committee, role, faculty, year, whatsapp, account_status, birth_date::text as birth_date,
+        case when birth_date is not null then extract(year from age(v_today, birth_date))::int else null end as age
+      from base order by name asc nulls last
     ) t
   ), '[]'::jsonb);
 end $$;
@@ -2763,6 +2848,9 @@ revoke execute on function delete_notification(uuid) from public, anon;
 revoke execute on function delete_all_notifications(boolean) from public, anon;
 revoke execute on function cleanup_push_endpoints(text[]) from public, anon;
 revoke execute on function roster_directory() from public, anon;
+revoke execute on function sync_accounts_to_roster() from public, anon;
+revoke execute on function team_demographics() from public, anon;
+revoke execute on function is_arabic_full_name(text) from public;
 revoke execute on function team_birthdays() from public, anon;
 revoke execute on function submit_complaint(text, text, text, boolean) from public, anon;
 revoke execute on function list_complaints() from public, anon;
@@ -2816,6 +2904,9 @@ grant execute on function delete_notification(uuid) to authenticated;
 grant execute on function delete_all_notifications(boolean) to authenticated;
 grant execute on function cleanup_push_endpoints(text[]) to authenticated;
 grant execute on function roster_directory() to authenticated;
+grant execute on function sync_accounts_to_roster() to authenticated;
+grant execute on function team_demographics() to authenticated;
+grant execute on function is_arabic_full_name(text) to anon, authenticated;
 grant execute on function team_birthdays() to authenticated;
 grant execute on function submit_complaint(text, text, text, boolean) to authenticated;
 grant execute on function list_complaints() to authenticated;

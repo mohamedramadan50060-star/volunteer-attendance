@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { sb } from '../lib/supabase';
-import { TEAM_COMMS, dig, triggerPush } from './utils';
+import { TEAM_COMMS, dig, isArabicFullName, triggerPush } from './utils';
 
 export function Auth({ say, onNeedRequest, onDone }) {
   const [m, setM] = useState('in');
@@ -142,14 +142,17 @@ export function LinkNid({ say, out, initialNid, onDone }) {
 
   const sendReq = async () => {
     const clean = dig(nid);
+    const cleanName = f.name.replace(/\s+/g, ' ').trim();
     if (!/^\d{14}$/.test(clean)) return say('الرقم القومي لازم 14 رقم');
-    if (f.name.trim().length < 2) return say('اكتب الاسم بالكامل');
+    if (!isArabicFullName(cleanName)) {
+      return say('يجب كتابة الاسم بالكامل باللغة العربية فقط (ثنائي على الأقل وبدون حروف إنجليزية أو أرقام)');
+    }
     setB(true);
     const { error } = await sb.rpc('submit_registration_request', {
       p_nid: clean,
-      p_name: f.name,
-      p_year: f.year,
-      p_faculty: f.faculty,
+      p_name: cleanName,
+      p_year: f.year.trim(),
+      p_faculty: f.faculty.trim(),
       p_whatsapp: dig(f.whatsapp),
       p_committee: f.committee
     });
@@ -176,9 +179,10 @@ export function LinkNid({ say, out, initialNid, onDone }) {
         <button className="btn big" disabled={b} onClick={checkNid}>التحقق والربط</button>
       ) : (
         <>
-          <label>الاسم رباعي</label><input value={f.name} onChange={set('name')} />
-          <label>الكلية</label><input value={f.faculty} onChange={set('faculty')} />
-          <label>الفرقة</label><input value={f.year} onChange={set('year')} />
+          <label>الاسم رباعي (باللغة العربية فقط)</label>
+          <input placeholder="مثال: محمد أحمد علي حسن" value={f.name} onChange={set('name')} />
+          <label>الكلية</label><input placeholder="مثال: الآداب / الهندسة / الزراعة" value={f.faculty} onChange={set('faculty')} />
+          <label>الفرقة</label><input placeholder="مثال: الأولى / الثانية / الثالثة / الرابعة" value={f.year} onChange={set('year')} />
           <label>رقم الواتساب</label><input inputMode="tel" placeholder="01xxxxxxxxx" value={f.whatsapp} onChange={set('whatsapp')} />
           <label>اللجنة</label>
           <select value={f.committee} onChange={set('committee')}>

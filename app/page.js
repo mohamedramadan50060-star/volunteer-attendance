@@ -12,6 +12,7 @@ import { Report } from '../components/ReportTab';
 import { Admin } from '../components/AdminTab';
 import { Birthdays } from '../components/BirthdaysTab';
 import { Complaints } from '../components/ComplaintsTab';
+import { Stats } from '../components/StatsTab';
 import { Me } from '../components/MeTab';
 import { IdCardModal } from '../components/IdCardModal';
 import { SideDrawer } from '../components/SideDrawer';
@@ -33,7 +34,6 @@ export default function App() {
   const [focusDayId, setFocusDayId] = useState('');
   const [tick, setTick] = useState(0);
   const [liveTick, setLiveTick] = useState(0);
-  const [liveConnected, setLiveConnected] = useState(false);
   const [tab, setTab] = useState('home');
   const [msg, setMsg] = useState('');
   const [modal, setModal] = useState(null);
@@ -402,10 +402,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!approved || !me?.id || isOffline) {
-      setLiveConnected(false);
-      return;
-    }
+    if (!approved || !me?.id || isOffline) return;
     let timerId = null;
     const triggerRefresh = () => {
       if (timerId) clearTimeout(timerId);
@@ -431,14 +428,11 @@ export default function App() {
     for (const tbl of liveTables) {
       ch.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, triggerRefresh);
     }
-    ch.subscribe(status => {
-      setLiveConnected(status === 'SUBSCRIBED');
-    });
+    ch.subscribe();
 
     return () => {
       if (timerId) clearTimeout(timerId);
       sb.removeChannel(ch);
-      setLiveConnected(false);
     };
   }, [approved, me?.id, me?.role, isOffline, applyReadOverlay, loadAlerts]);
 
@@ -652,12 +646,12 @@ export default function App() {
     ['home', 'home', 'الرئيسية'],
     ...(staff ? [['dash', 'dash', 'الداشبورد'], ['events', 'events', 'الفاعليات'], ['report', 'report', 'الحضور']] : []),
     ['complaints', 'chat', 'الشكاوي', staff ? complaintAlerts : 0],
-    ...(staff ? [['birthdays', 'cake', 'أعياد الميلاد', bdaySoon.length]] : []),
+    ...(staff ? [['stats', 'chart', 'إحصائيات الفريق'], ['birthdays', 'cake', 'أعياد الميلاد', bdaySoon.length]] : []),
     ...(hb ? [['admin', 'admin', 'الإدارة', alerts]] : []),
     ['me', 'me', 'حسابي']
   ] : [];
   const navTabs = allTabs.filter(([k]) => {
-    if (k === 'birthdays') return false;
+    if (k === 'birthdays' || k === 'stats') return false;
     if (hb && k === 'me') return false;
     return true;
   });
@@ -740,6 +734,7 @@ export default function App() {
         {tab === 'events' && staff && <Events say={say} me={me} ask={ask} liveTick={liveTick} />}
         {tab === 'report' && staff && <Report say={say} me={me} ask={ask} focusDayId={focusDayId} liveTick={liveTick} />}
         {tab === 'complaints' && <Complaints say={say} me={me} ask={ask} liveTick={liveTick} />}
+        {tab === 'stats' && staff && <Stats say={say} me={me} liveTick={liveTick} />}
         {tab === 'birthdays' && staff && <Birthdays say={say} me={me} liveTick={liveTick} />}
         {tab === 'admin' && hb && <Admin say={say} onChanged={loadAlerts} ask={ask} liveTick={liveTick} />}
         {tab === 'me' && <Me me={me} say={say} reload={() => load(s)} out={out} />}
@@ -771,10 +766,6 @@ export default function App() {
       </div>
       {approved && (
         <div className="gap" style={{ flexWrap: 'nowrap' }}>
-          <span className={'live-pill ' + (isOffline || !liveConnected ? 'off' : '')} title={liveConnected ? 'متصل بالتحديث التفاعلي اللحظي' : 'تحديث تلقائي'}>
-            <i className="live-dot" />
-            {isOffline ? 'أوفلاين' : liveConnected ? 'مباشر' : 'متصل'}
-          </span>
           <button
             type="button"
             className="icon-btn bell-btn"

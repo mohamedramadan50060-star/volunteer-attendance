@@ -450,11 +450,214 @@ export async function triggerPush(sb, kind, eventId = null, targetUserId = null)
   }
 }
 
-export function urlBase64ToUint8Array(base64String) {
+export const urlBase64ToUint8Array = base64String => {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
   return outputArray;
-}
+};
+
+export const isArabicFullName = name => {
+  const clean = String(name || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return false;
+  if (/[A-Za-z0-9\u0660-\u0669\u06F0-\u06F9]/.test(clean)) return false;
+  if (!/^[\u0621-\u064A\u0671-\u06D3\u0640\s]+$/.test(clean)) return false;
+  return clean.split(' ').filter(Boolean).length >= 2;
+};
+
+const normArText = s =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, d => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(d)])
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+export const normalizeFaculty = raw => {
+  const n = normArText(raw);
+  if (!n || n === 'لا يوجد' || n === 'لا يوجود' || n === 'غير محدد' || n === 'none' || n === 'null') {
+    return 'غير محددة';
+  }
+  if (/تجاره\s*حاليا/.test(n)) return 'الأعمال (التجارة)';
+  if (n.includes('حاسبات') || n.includes('علوم بيانات') || n.includes('علوم البيانات') || n.includes('computer science') || /\bcs\b/.test(n)) {
+    return 'الحاسبات وعلوم البيانات';
+  }
+  if (n.includes('اقتصاد') || n.includes('سياسي') || n.includes('سياسه') || n.includes('political') || n.includes('polic') || n.includes('economic')) {
+    return 'الدراسات الاقتصادية والعلوم السياسية';
+  }
+  if (n.includes('علوم رياض') || n.includes('علوم الرياض') || n.includes('علوك الرياض') || n.includes('تربيه رياض') || n.includes('رياضه بنات')) {
+    return 'علوم الرياضة (تربية رياضية)';
+  }
+  if (n.includes('طفوله') || n.includes('مبكره') || n.includes('مبكرا')) {
+    return 'التربية للطفولة المبكرة';
+  }
+  if (n.includes('نوعيه')) {
+    return 'التربية النوعية';
+  }
+  if (n.includes('تربيه') || n.includes('education')) {
+    return 'التربية';
+  }
+  if (n.includes('اسنان') || n.includes('dent')) {
+    return 'طب الأسنان';
+  }
+  if (n.includes('بيطر') || n.includes('vet')) {
+    return 'الطب البيطري';
+  }
+  if (n === 'طب' || n.includes('طب بشري') || n.includes('الطب البشري') || n.includes('كليه الطب') || n.includes('medicin')) {
+    return 'الطب البشري';
+  }
+  if (n.includes('صيدل') || n.includes('pharm')) {
+    return 'الصيدلة';
+  }
+  if (n.includes('تمريض') || n.includes('nurs')) {
+    return 'التمريض';
+  }
+  if (n.includes('سياحه') || n.includes('فنادق') || n.includes('tourism') || n.includes('hotel')) {
+    return 'السياحة والفنادق';
+  }
+  if (n.includes('اعمال') || n.includes('تجار') || n.includes('نظم ومعلومات') || n.includes('business') || n.includes('commerc')) {
+    return 'الأعمال (التجارة)';
+  }
+  if (n.includes('زراع') || n.includes('سابا باشا') || n.includes('سبا باشا') || n.includes('agricult')) {
+    return 'الزراعة';
+  }
+  if (n.includes('هندس') || n.includes('engineer')) {
+    return 'الهندسة';
+  }
+  if (n.includes('حقوق') || n.includes('law')) {
+    return 'الحقوق';
+  }
+  if (n.includes('فنون') || n.includes('fine art')) {
+    return 'الفنون الجميلة';
+  }
+  if (n.includes('اداب') || n.includes('جيوماتكس') || n.includes('لغات شرقيه') || n.includes('اعلام') || n.includes('arts')) {
+    return 'الآداب';
+  }
+  if (n.includes('علوم') || n.includes('science')) {
+    return 'العلوم';
+  }
+  return String(raw).trim();
+};
+
+export const YEAR_ORDER = [
+  'الإعدادية',
+  'الفرقة الأولى',
+  'الفرقة الثانية',
+  'الفرقة الثالثة',
+  'الفرقة الرابعة',
+  'الفرقة الخامسة',
+  'خريج / دراسات عليا',
+  'غير محددة'
+];
+
+export const normalizeYear = raw => {
+  const n = normArText(raw);
+  if (!n || n === 'لا يوجد' || n === 'لا يوجود' || n === 'غير محدد' || n === 'اعلام' || n === 'none' || n === 'null') {
+    return 'غير محددة';
+  }
+  if (n.includes('اعدادي') || n.includes('اعداديه') || n.includes('prep')) {
+    return 'الإعدادية';
+  }
+  if (n.includes('خريج') || n.includes('امتياز') || n.includes('بكالوريوس') || n.includes('بكالريوس') || n.includes('دبلوم') || n.includes('ماجستير') || n.includes('grad')) {
+    return 'خريج / دراسات عليا';
+  }
+  if (n.includes('خامس') || n === '5' || n.includes('الفرقه 5') || n.includes('fifth')) {
+    return 'الفرقة الخامسة';
+  }
+  if (n.includes('رابع') || n.includes('رابغ') || n === '4' || n.includes('الفرقه 4') || n.includes('fourth')) {
+    return 'الفرقة الرابعة';
+  }
+  if (n.includes('ثالث') || n.includes('تالت') || n === '3' || n.includes('الفرقه 3') || n.includes('third')) {
+    if (/^(الفرقه\s*)?(ثاني|تاني|التاني|الثاني)/.test(n)) return 'الفرقة الثانية';
+    return 'الفرقة الثالثة';
+  }
+  if (n.includes('ثاني') || n.includes('تاني') || n.includes('ثاتي') || n === '2' || n.includes('الفرقه 2') || n.includes('second')) {
+    return 'الفرقة الثانية';
+  }
+  if (n.includes('اول') || n === '1' || n.includes('الفرقه 1') || n.includes('first')) {
+    return 'الفرقة الأولى';
+  }
+  return 'غير محددة';
+};
+
+export const exportStatsBreakdownExcel = async (title, colName, summaryRows, members, groupFn, say) => {
+  const aoa = [
+    [title, `الإجمالي: ${members.length} عضو`],
+    ['تاريخ التصدير', fmt(new Date().toISOString())],
+    [],
+    [colName, 'العدد', 'النسبة %'],
+    ...summaryRows.map(r => [r.label, r.count, `${r.pct}%`]),
+    [],
+    ['الاسم', 'اللجنة', colName, 'البيان الأصلي (إن وجد)', 'الكلية (الموحّدة)', 'الفرقة (الموحّدة)', 'السن', 'الواتساب', 'الرقم القومي'],
+    ...members.map(m => [
+      m.name || '',
+      m.committee || '',
+      groupFn(m),
+      colName === 'الكلية' ? (m.faculty || '') : colName === 'الفرقة الدراسية' ? (m.year || '') : (m.birth_date || ''),
+      m.normFaculty,
+      m.normYear,
+      m.age !== null && m.age !== undefined ? m.age : '—',
+      m.whatsapp || '',
+      m.national_id || ''
+    ])
+  ];
+  await exportXlsx(`${title}-${today()}.xlsx`, title, aoa);
+  say && say(`تم تصدير كشف "${title}" على هيئة Excel ✅`);
+};
+
+export const exportStatsSubsetExcel = async (label, members, say) => {
+  const aoa = [
+    [`كشف أعضاء: ${label}`, `العدد: ${members.length}`],
+    ['تاريخ التصدير', fmt(new Date().toISOString())],
+    [],
+    ['الاسم', 'اللجنة', 'الكلية الموحّدة', 'الكلية المسجلة', 'الفرقة الموحّدة', 'الفرقة المسجلة', 'السن', 'تاريخ الميلاد', 'الواتساب', 'الرقم القومي'],
+    ...members.map(m => [
+      m.name || '',
+      m.committee || '',
+      m.normFaculty,
+      m.faculty || '',
+      m.normYear,
+      m.year || '',
+      m.age !== null && m.age !== undefined ? m.age : '—',
+      m.birth_date || '',
+      m.whatsapp || '',
+      m.national_id || ''
+    ])
+  ];
+  await exportXlsx(`كشف-${label}-${today()}.xlsx`, label, aoa);
+  say && say(`تم تصدير كشف "${label}" بنجاح ✅`);
+};
+
+export const exportFullDemographicsExcel = async (members, facRows, yearRows, ageRows, say) => {
+  const aoa = [
+    ['التقرير الإحصائي الشامل لفريق المتطوعين', `إجمالي الأعضاء: ${members.length}`],
+    ['تاريخ التصدير', fmt(new Date().toISOString())],
+    [],
+    ['القسم / التصنيف', 'البند', 'العدد', 'النسبة %'],
+    ...facRows.map(r => ['الكليات', r.label, r.count, `${r.pct}%`]),
+    ...yearRows.map(r => ['الفرق الدراسية', r.label, r.count, `${r.pct}%`]),
+    ...ageRows.map(r => ['الأعمار', r.label, r.count, `${r.pct}%`]),
+    [],
+    ['الاسم', 'اللجنة', 'الكلية الموحّدة', 'الكلية المسجلة', 'الفرقة الموحّدة', 'الفرقة المسجلة', 'السن', 'تاريخ الميلاد', 'الواتساب', 'الرقم القومي'],
+    ...members.map(m => [
+      m.name || '',
+      m.committee || '',
+      m.normFaculty,
+      m.faculty || '',
+      m.normYear,
+      m.year || '',
+      m.age !== null && m.age !== undefined ? m.age : '—',
+      m.birth_date || '',
+      m.whatsapp || '',
+      m.national_id || ''
+    ])
+  ];
+  await exportXlsx(`التقرير-الإحصائي-الشامل-${today()}.xlsx`, 'الإحصائيات الشاملة', aoa);
+  say && say('تم تصدير التقرير الإحصائي الشامل على هيئة Excel ✅');
+};
