@@ -129,8 +129,9 @@ export default function App() {
     } catch {}
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then(reg => {
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
         swRegRef.current = reg;
+        reg.update().catch(() => {});
       }).catch(() => {});
     }
 
@@ -485,7 +486,7 @@ export default function App() {
         next.push(n.id);
         try {
           const reg = swRegRef.current || await navigator.serviceWorker?.ready;
-          const opts = { body: n.body, icon: '/icon-192.png', badge: '/badge-96.png', vibrate: [140, 60, 140], dir: 'rtl', lang: 'ar', tag: n.id };
+          const opts = { body: n.body, icon: '/emblem-192.png', badge: '/emblem-badge-96.png', vibrate: [140, 60, 140], dir: 'rtl', lang: 'ar', tag: n.id };
           if (reg && reg.showNotification) await reg.showNotification(n.title, opts);
           else new Notification(n.title, opts);
         } catch {}

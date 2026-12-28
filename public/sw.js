@@ -1,19 +1,21 @@
-const CACHE_NAME = 'va-shell-v8';
+const CACHE_NAME = 'va-shell-v9';
 const SHELL_ASSETS = [
   '/',
   '/logo.png',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/icon-maskable-192.png',
-  '/icon-maskable-512.png',
-  '/badge-96.png',
-  '/apple-touch-icon.png',
+  '/emblem-192.png',
+  '/emblem-512.png',
+  '/emblem-maskable-192.png',
+  '/emblem-maskable-512.png',
+  '/emblem-badge-96.png',
+  '/emblem-apple.png',
   '/manifest.webmanifest'
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(c => c.addAll(SHELL_ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then(c =>
+      Promise.allSettled(SHELL_ASSETS.map(u => c.add(new Request(u, { cache: 'reload' }))))
+    ).catch(() => {})
   );
   self.skipWaiting();
 });
@@ -33,15 +35,17 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
-  if (req.mode === 'navigate') {
+  if (req.mode === 'navigate' || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       fetch(req)
         .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
+          }
           return res;
         })
-        .catch(() => caches.match(req).then(r => r || caches.match('/')))
+        .catch(() => caches.match(req).then(r => r || (req.mode === 'navigate' ? caches.match('/') : null)))
     );
     return;
   }
@@ -49,7 +53,6 @@ self.addEventListener('fetch', event => {
   if (
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.webmanifest') ||
     url.pathname.endsWith('.css') ||
     url.pathname.endsWith('.js')
   ) {
@@ -78,8 +81,8 @@ self.addEventListener('push', event => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/icon-192.png',
-      badge: '/badge-96.png',
+      icon: '/emblem-192.png',
+      badge: '/emblem-badge-96.png',
       vibrate: [140, 60, 140],
       renotify: true,
       tag: payload.tag || payload.url || 'va-notif',
