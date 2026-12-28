@@ -254,6 +254,30 @@ export const buildMemberNotifications = (me, history = [], upcoming = [], existi
   return list;
 };
 
+export const buildBirthdayNotification = (me, bdaySoon = []) => {
+  if (!me || me.role === 'member' || !Array.isArray(bdaySoon) || bdaySoon.length === 0) return null;
+  const td = today();
+  const sig = bdaySoon.map(b => b.national_id).sort().join('|');
+  let h = 0;
+  for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
+  const id = `bday_${td}_${Math.abs(h)}`;
+  const lines = bdaySoon.map(b => {
+    const when = b.days_until === 0 ? 'اليوم 🎉' : 'بكرة 🎁';
+    const ageTxt = b.age_turning ? ` • يُتم ${b.age_turning} سنة` : '';
+    return `• ${b.name} (${b.committee || 'الفريق'}) — ${when}${ageTxt}`;
+  });
+  return {
+    id,
+    kind: 'birthday',
+    title: `🎂 أعياد ميلاد قريبة (${bdaySoon.length})`,
+    body: `تذكير بأعياد ميلاد أعضاء الفريق اليوم وغداً:\n\n${lines.join('\n')}\n\nاضغط بالأسفل لفتح صفحة أعياد الميلاد وإرسال تهنئة واتساب مباشرة 💙`,
+    action_type: 'birthdays',
+    action_tab: 'birthdays',
+    action_label: '🎂 فتح أعياد الميلاد والتهنئة',
+    time: td
+  };
+};
+
 export const exportEventReportExcel = async (data, say) => {
   if (!data || !data.event) return;
   const ev = data.event;

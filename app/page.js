@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { sb } from '../lib/supabase';
-import { buildMemberNotifications, dig, getDeviceId, isNotExpired, triggerPush, urlBase64ToUint8Array } from '../components/utils';
+import { buildBirthdayNotification, buildMemberNotifications, dig, getDeviceId, isNotExpired, triggerPush, urlBase64ToUint8Array } from '../components/utils';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/Icons';
 import { Auth, LinkNid } from '../components/AuthScreens';
@@ -43,6 +43,7 @@ export default function App() {
   const [initialNotifId, setInitialNotifId] = useState(null);
   const [readIds, setReadIds] = useState([]);
   const [dismissedIds, setDismissedIds] = useState([]);
+  const [seenBdayId, setSeenBdayId] = useState('');
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [notifState, setNotifState] = useState('default');
@@ -123,6 +124,8 @@ export default function App() {
       if (Array.isArray(saved)) setReadIds(saved);
       const dis = JSON.parse(localStorage.getItem('va_dismissed_notifs') || '[]');
       if (Array.isArray(dis)) setDismissedIds(dis);
+      const sbId = localStorage.getItem('va_seen_bday_id') || '';
+      if (sbId) setSeenBdayId(sbId);
     } catch {}
 
     if ('serviceWorker' in navigator) {
@@ -388,13 +391,43 @@ export default function App() {
   };
 
   const approved = !!(me && me.status === 'approved');
+  const bdayNotif = useMemo(
+    () => (approved ? buildBirthdayNotification(me, bdaySoon) : null),
+    [approved, me, bdaySoon, tick]
+  );
+
+  const markBdaySeen = useCallback((bid = bdayNotif?.id) => {
+    const targetId = bid || bdayNotif?.id;
+    if (!targetId) return;
+    setSeenBdayId(targetId);
+    try { localStorage.setItem('va_seen_bday_id', targetId); } catch {}
+    setReadIds(prev => {
+      if (prev.includes(targetId)) return prev;
+      const next = [...prev, targetId].slice(-250);
+      try { localStorage.setItem('va_read_notifs', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, [bdayNotif?.id]);
+
+  const selectTab = useCallback(nextTab => {
+    setTab(nextTab);
+    if (nextTab === 'birthdays') markBdaySeen();
+  }, [markBdaySeen]);
+
   const notifications = useMemo(() => {
     if (!approved) return [];
     const activeDb = dbNotifs.filter(n => isNotExpired(n.expires_at));
-    const local = buildMemberNotifications(me, histData, upData, activeDb)
-      .filter(n => !dismissedIds.includes(n.id));
-    return [...activeDb, ...local];
-  }, [approved, me, histData, upData, dbNotifs, dismissedIds, tick]);
+    const local = buildMemberNotifications(me, histData, upData, activeDb);
+    if (bdayNotif) local.unshift(bdayNotif);
+    return [...activeDb, ...local.filter(n => !dismissedIds.includes(n.id))];
+  }, [approved, me, histData, upData, dbNotifs, bdayNotif, dismissedIds, tick]);
+
+  const bdayUnread = !!(
+    bdayNotif &&
+    seenBdayId !== bdayNotif.id &&
+    !dismissedIds.includes(bdayNotif.id) &&
+    !readIds.includes(bdayNotif.id)
+  );
 
   const unreadCount = useMemo(
     () => notifications.filter(n => !n.is_read && !readIds.includes(n.id)).length,
@@ -463,6 +496,10 @@ export default function App() {
 
   const handleReadNotif = useCallback(n => {
     if (!n) return;
+    if (n.kind === 'birthday') {
+      setSeenBdayId(n.id);
+      try { localStorage.setItem('va_seen_bday_id', n.id); } catch {}
+    }
     setReadIds(prev => {
       if (prev.includes(n.id)) return prev;
       const next = [...prev, n.id].slice(-250);
@@ -478,6 +515,10 @@ export default function App() {
 
   const markAllRead = useCallback(() => {
     markAllBeforeRef.current = Date.now();
+    if (bdayNotif?.id) {
+      setSeenBdayId(bdayNotif.id);
+      try { localStorage.setItem('va_seen_bday_id', bdayNotif.id); } catch {}
+    }
     const ids = Array.from(new Set([...readIds, ...notifications.map(n => n.id)]));
     notifications.forEach(n => { if (n.fromDb) pendingReadIdsRef.current.add(n.id); });
     setReadIds(ids);
@@ -579,17 +620,17 @@ export default function App() {
     }
     const isStaff = !!(me && me.status === 'approved' && me.role !== 'member');
     const isHb = !!(me && me.status === 'approved' && me.role === 'high_board');
-    if (n.action_tab === 'admin' && isHb) setTab('admin');
-    else if (n.action_tab === 'complaints') setTab('complaints');
-    else if (n.action_tab === 'birthdays' && isStaff) setTab('birthdays');
+    if (n.action_tab === 'admin' && isHb) selectTab('admin');
+    else if (n.action_tab === 'complaints') selectTab('complaints');
+    else if (n.action_tab === 'birthdays' && isStaff) selectTab('birthdays');
     else if (n.action_tab === 'report' && isStaff) {
       if (n.day_id) setFocusDayId(n.day_id);
-      setTab('report');
+      selectTab('report');
     } else if ((n.action_tab === 'dash' || n.action_tab === 'events') && isStaff) {
-      setTab(n.action_tab);
-    } else if (n.action_tab === 'me') setTab('me');
-    else setTab('home');
-  }, [me]);
+      selectTab(n.action_tab);
+    } else if (n.action_tab === 'me') selectTab('me');
+    else selectTab('home');
+  }, [me, selectTab]);
 
   const myStats = useMemo(() => {
     const attended = histData.filter(x => x.status === 'present' || x.status === 'late').length;
@@ -646,7 +687,7 @@ export default function App() {
     ['home', 'home', 'الرئيسية'],
     ...(staff ? [['dash', 'dash', 'الداشبورد'], ['events', 'events', 'الفاعليات'], ['report', 'report', 'الحضور']] : []),
     ['complaints', 'chat', 'الشكاوي', staff ? complaintAlerts : 0],
-    ...(staff ? [['stats', 'chart', 'إحصائيات الفريق'], ['birthdays', 'cake', 'أعياد الميلاد', bdaySoon.length]] : []),
+    ...(staff ? [['stats', 'chart', 'إحصائيات الفريق'], ['birthdays', 'cake', 'أعياد الميلاد', bdayUnread ? bdaySoon.length : 0]] : []),
     ...(hb ? [['admin', 'admin', 'الإدارة', alerts]] : []),
     ['me', 'me', 'حسابي']
   ] : [];
@@ -714,8 +755,8 @@ export default function App() {
             say={say}
             me={me}
             alerts={alerts}
-            onGoAdmin={() => setTab('admin')}
-            onGoTab={setTab}
+            onGoAdmin={() => selectTab('admin')}
+            onGoTab={selectTab}
             ask={ask}
             onOpenCard={() => setShowCard(true)}
             onData={onHomeData}
@@ -728,9 +769,12 @@ export default function App() {
             onReactBroadcast={handleReactBroadcast}
             liveTick={liveTick}
             bdaySoon={bdaySoon}
+            showBdayBanner={bdayUnread}
+            onOpenBday={() => selectTab('birthdays')}
+            onDismissBday={() => markBdaySeen()}
           />
         )}
-        {tab === 'dash' && staff && <Dashboard say={say} me={me} ask={ask} onGoAdmin={() => setTab('admin')} onGoTab={setTab} liveTick={liveTick} />}
+        {tab === 'dash' && staff && <Dashboard say={say} me={me} ask={ask} onGoAdmin={() => selectTab('admin')} onGoTab={selectTab} liveTick={liveTick} />}
         {tab === 'events' && staff && <Events say={say} me={me} ask={ask} liveTick={liveTick} />}
         {tab === 'report' && staff && <Report say={say} me={me} ask={ask} focusDayId={focusDayId} liveTick={liveTick} />}
         {tab === 'complaints' && <Complaints say={say} me={me} ask={ask} liveTick={liveTick} />}
@@ -821,7 +865,7 @@ export default function App() {
       stats={myStats}
       tabs={allTabs}
       activeTab={tab}
-      onSelectTab={setTab}
+      onSelectTab={selectTab}
       onOpenCard={() => setShowCard(true)}
       canInstall={!!installPrompt}
       isInstalled={isInstalled}

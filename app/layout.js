@@ -8,7 +8,7 @@ export const metadata = {
     shortcut: '/icon-192.png',
     apple: '/apple-touch-icon.png'
   },
-  appleWebApp: { capable: true, title: 'المتطوعين', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: 'فريق المتطوعين', statusBarStyle: 'default' },
   other: { 'color-scheme': 'light only' }
 };
 

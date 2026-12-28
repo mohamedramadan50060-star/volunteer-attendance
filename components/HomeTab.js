@@ -6,7 +6,7 @@ import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 import { CalendarSection } from './CalendarSection';
 
-export function Home({ say, me, alerts, onGoAdmin, onGoTab, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, cachedBroadcasts, dataLoadedAt, autoScanTick, onReactBroadcast, liveTick = 0, bdaySoon = [] }) {
+export function Home({ say, me, alerts, onGoAdmin, onGoTab, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, cachedBroadcasts, dataLoadedAt, autoScanTick, onReactBroadcast, liveTick = 0, bdaySoon = [], showBdayBanner = false, onOpenBday, onDismissBday }) {
   const [h, setH] = useState(cachedHist || []);
   const [up, setUp] = useState(cachedUp || []);
   const [bc, setBc] = useState(cachedBroadcasts || []);
@@ -111,7 +111,7 @@ export function Home({ say, me, alerts, onGoAdmin, onGoTab, ask, onOpenCard, onD
         </div>
       )}
 
-      {bdaySoon.length > 0 && me.role !== 'member' && (
+      {showBdayBanner && bdaySoon.length > 0 && me.role !== 'member' && (
         <div className="card warn row">
           <div className="gap">
             <Icon name="cake" />
@@ -122,7 +122,12 @@ export function Home({ say, me, alerts, onGoAdmin, onGoTab, ask, onOpenCard, onD
               </small>
             </div>
           </div>
-          {onGoTab && <button className="btn sm" onClick={() => onGoTab('birthdays')}>عرض</button>}
+          <div className="gap">
+            <button type="button" className="btn sm" onClick={() => (onOpenBday ? onOpenBday() : (onGoTab && onGoTab('birthdays')))}>عرض</button>
+            {onDismissBday && (
+              <button type="button" className="btn sm ghost" onClick={onDismissBday} title="إخفاء التذكير">✓</button>
+            )}
+          </div>
         </div>
       )}
 

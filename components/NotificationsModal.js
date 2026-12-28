@@ -10,6 +10,7 @@ const KIND_TONE = {
   broadcast: 'info',
   success: 'success',
   missed: 'warn',
+  birthday: 'warn',
   reminder: 'info',
   request: 'warn',
   late_rejected: 'danger',
@@ -32,6 +33,7 @@ const KIND_LABEL = {
   late_rejected: '❌ رفض طلب تأخير',
   late_penalty: '⏱️ خصم تأخير بدون عذر',
   reminder: '⏰ تذكير / موقف حضور',
+  birthday: '🎂 أعياد الميلاد',
   request: '📩 طلب مراجعة',
   info: '🔔 إشعار'
 };

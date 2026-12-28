@@ -1,7 +1,7 @@
 export default function manifest() {
   return {
-    name: 'فريق المتطوعين | اتحاد طلاب جامعة الإسكندرية',
-    short_name: 'المتطوعين',
+    name: 'فريق المتطوعين',
+    short_name: 'فريق المتطوعين',
     description: 'نظام تسجيل ومتابعة حضور فريق المتطوعين — اتحاد طلاب جامعة الإسكندرية',
     start_url: '/',
     display: 'standalone',
