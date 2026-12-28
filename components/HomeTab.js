@@ -1,12 +1,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { sb } from '../lib/supabase';
-import { REACTIONS, TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmt, fmtClock, fmtTime, formatRemaining, getDeviceId, getTier, isNotExpired, today, triggerPush } from './utils';
+import { REACTIONS, TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmt, fmtClock, fmtTime, formatRemaining, getDeviceId, getTier, isEvaluated, isNotExpired, today, triggerPush } from './utils';
 import { Tag, Portal } from './ui';
 import { Icon } from './Icons';
 import { CertificateModal } from './CertificateModal';
 import { CalendarSection } from './CalendarSection';
 
-export function Home({ say, me, alerts, onGoAdmin, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, cachedBroadcasts, dataLoadedAt, autoScanTick, onReactBroadcast }) {
+export function Home({ say, me, alerts, onGoAdmin, onGoTab, ask, onOpenCard, onData, isOffline, cachedHist, cachedUp, cachedBroadcasts, dataLoadedAt, autoScanTick, onReactBroadcast, liveTick = 0, bdaySoon = [] }) {
   const [h, setH] = useState(cachedHist || []);
   const [up, setUp] = useState(cachedUp || []);
   const [bc, setBc] = useState(cachedBroadcasts || []);
