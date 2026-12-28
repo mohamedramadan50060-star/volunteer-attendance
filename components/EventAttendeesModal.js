@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { sb } from '../lib/supabase';
 import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmtClock, fmtTime } from './utils';
 import { MemberLine, Portal, Tag } from './ui';
@@ -10,15 +10,20 @@ export function EventAttendeesModal({ eventId, me, say, onClose }) {
   const [comm, setComm] = useState('');
   const [q, setQ] = useState('');
   const hb = me?.role === 'high_board';
+  const refs = useRef({ say, onClose });
+  refs.current = { say, onClose };
 
   useEffect(() => {
     if (!eventId) return;
+    let alive = true;
     setData(null);
     sb.rpc('event_report', { p_event: eventId }).then(({ data: res, error }) => {
-      if (error) { say(error.message); onClose(); }
+      if (!alive) return;
+      if (error) { refs.current.say(error.message); refs.current.onClose(); }
       else setData(res);
     });
-  }, [eventId, say, onClose]);
+    return () => { alive = false; };
+  }, [eventId]);
 
   if (!eventId) return null;
 

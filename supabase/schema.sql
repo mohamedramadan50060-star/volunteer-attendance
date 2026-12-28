@@ -1804,7 +1804,7 @@ begin
     from events e
     join active_days ad on ad.event_id = e.id
     left join grid g on g.day_id = ad.day_id
-    where v_role = 'high_board' or e.target_scope in ('ALL', v_comm)
+    where v_role = 'high_board' or e.target_scope in ('ALL', 'BOARD', v_comm)
     group by e.id, e.name, e.place, e.target_scope, e.track_checkout, e.start_date, e.end_date
     order by e.start_date desc
   ),

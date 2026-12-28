@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { sb } from '../lib/supabase';
 import { REACTIONS, REACT_MAP, TARGET_LABELS, fmt, today } from './utils';
 import { exportXlsx } from './excel';
@@ -9,14 +9,19 @@ export function BroadcastStatsModal({ broadcastId, onClose, say }) {
   const [data, setData] = useState(null);
   const [flt, setFlt] = useState('all');
   const [q, setQ] = useState('');
+  const refs = useRef({ onClose, say });
+  refs.current = { onClose, say };
 
   useEffect(() => {
     if (!broadcastId) return;
+    let alive = true;
     sb.rpc('broadcast_stats', { p_broadcast_id: broadcastId }).then(({ data: res, error }) => {
-      if (error) { say && say(error.message); onClose(); return; }
+      if (!alive) return;
+      if (error) { refs.current.say && refs.current.say(error.message); refs.current.onClose(); return; }
       setData(res);
     });
-  }, [broadcastId, onClose, say]);
+    return () => { alive = false; };
+  }, [broadcastId]);
 
   if (!broadcastId) return null;
 

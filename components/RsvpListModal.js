@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { sb } from '../lib/supabase';
 import { COMMS, TARGET_LABELS, exportRsvpExcel, fmt, fmtClock, formatCutoffLabel, triggerPush } from './utils';
 import { MemberLine, Portal, Tag } from './ui';
@@ -19,15 +19,17 @@ export function RsvpListModal({ eventObj, me, say, onClose }) {
   const [comm, setComm] = useState('');
   const [q, setQ] = useState('');
   const hb = me?.role === 'high_board';
+  const refs = useRef({ say, onClose });
+  refs.current = { say, onClose };
 
   const load = useCallback(() => {
     if (!dayId) return;
     setData(null);
     sb.rpc('event_rsvp_list', { p_day: dayId }).then(({ data: res, error }) => {
-      if (error) { say(error.message); onClose(); }
+      if (error) { refs.current.say(error.message); refs.current.onClose(); }
       else setData(res);
     });
-  }, [dayId, say, onClose]);
+  }, [dayId]);
 
   useEffect(() => { load(); }, [load]);
 

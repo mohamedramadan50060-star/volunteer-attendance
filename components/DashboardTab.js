@@ -253,20 +253,23 @@ export function Dashboard({ say, me, ask, onGoAdmin, onGoTab, liveTick }) {
         </div>
       </div>
 
-      {(s.pending_complaints > 0 || (hb && (s.pending_requests > 0 || s.pending_accounts > 0 || s.pending_excuses > 0 || s.pending_late > 0))) && (
+      {(s.pending_complaints > 0 || s.pending_excuses > 0 || s.pending_late > 0 || (hb && (s.pending_requests > 0 || s.pending_accounts > 0))) && (
         <div className="card warn row">
           <div className="gap">
             <Icon name="bell" />
             <div>
               <b>تنبيهات الإدارة</b>
               <small>
-                {hb ? `${s.pending_requests || 0} انضمام • ${s.pending_accounts || 0} حساب • ${s.pending_excuses || 0} عذر • ${s.pending_late || 0} دخول متأخر • ` : ''}
-                {s.pending_complaints || 0} شكوى/اقتراح جديد
+                {hb ? `${s.pending_requests || 0} انضمام • ${s.pending_accounts || 0} حساب • ` : ''}
+                {`${s.pending_excuses || 0} عذر • ${s.pending_late || 0} دخول متأخر • ${s.pending_complaints || 0} شكوى/اقتراح`}
               </small>
             </div>
           </div>
           <div className="gap">
             {hb && <button className="btn sm" onClick={onGoAdmin}>الإدارة</button>}
+            {onGoTab && (s.pending_excuses > 0 || s.pending_late > 0) && (
+              <button className="btn sm" onClick={() => onGoTab('report')}>الحضور والأعذار</button>
+            )}
             {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('complaints')}>الشكاوي</button>}
             {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('stats')}>📊 الإحصائيات</button>}
             {onGoTab && <button className="btn sm ghost" onClick={() => onGoTab('birthdays')}>🎂 أعياد الميلاد</button>}

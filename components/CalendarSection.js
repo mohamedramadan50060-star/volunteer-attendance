@@ -187,7 +187,9 @@ export function CalendarSection({ up = [], say, ask, reload, isOffline }) {
                       ? (canRsvp
                           ? (cutoffHrs === 0
                               ? `⏳ متبقي ${hrs} ساعة — التسجيل مفتوح حتى بداية الفاعلية`
-                              : `⏳ متبقي ${hrs} ساعة — يُغلق التسجيل ${formatCutoffLabel(cutoffHrs)}`)
+                              : hrs < cutoffHrs
+                                ? `⏳ متبقي ${hrs} ساعة — التسجيل متاح مؤقتاً لقرب موعد الإضافة`
+                                : `⏳ متبقي ${hrs} ساعة — يُغلق التسجيل ${formatCutoffLabel(cutoffHrs)}`)
                           : `🔒 أُغلق تسجيل الحضور في الفاعلية (يُغلق ${formatCutoffLabel(cutoffHrs)})`)
                       : 'بدأت الفاعلية'}
                   </small>

@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export function SplashScreen({ onDone }) {
   const [leaving, setLeaving] = useState(false);
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
 
   useEffect(() => {
     const t1 = setTimeout(() => setLeaving(true), 1250);
-    const t2 = setTimeout(() => onDone(), 1650);
+    const t2 = setTimeout(() => doneRef.current && doneRef.current(), 1650);
     return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [onDone]);
+  }, []);
 
   const skip = () => {
     setLeaving(true);
-    setTimeout(() => onDone(), 250);
+    setTimeout(() => doneRef.current && doneRef.current(), 250);
   };
 
   return (

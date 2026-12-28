@@ -87,6 +87,7 @@ export function Complaints({ say, me, ask, liveTick }) {
       body: 'يمكنك كتابة ملاحظة أو توضيح للإجراء المتخذ (تظهر بسرية لصاحب الطلب في متابعته):',
       defaultValue: c.admin_note || '',
       placeholder: 'ملاحظة الإدارة (اختياري)…',
+      optional: true,
       confirmText: `تأكيد (${label})`,
       onConfirm: async note => {
         const { error } = await sb.rpc('update_complaint_status', {

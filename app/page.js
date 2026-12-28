@@ -239,7 +239,7 @@ export default function App() {
       const synced = await syncPushSubscription();
       say(synced ? 'تم ربط إشعارات الموبايل بنجاح 🔔' : 'تم تفعيل الإشعارات بنجاح 🔔');
       const title = 'فريق المتطوعين';
-      const opts = { body: 'ستصلك تنبيهات الفاعليات والرسائل حتى والموقع مغلق 🔔', icon: '/icon-192.png', badge: '/badge-96.png', dir: 'rtl', lang: 'ar' };
+      const opts = { body: 'ستصلك تنبيهات الفاعليات والرسائل حتى والموقع مغلق 🔔', icon: '/emblem-192.png', badge: '/emblem-badge-96.png', dir: 'rtl', lang: 'ar' };
       try {
         const reg = swRegRef.current || await navigator.serviceWorker?.ready;
         if (reg && reg.showNotification) await reg.showNotification(title, opts);

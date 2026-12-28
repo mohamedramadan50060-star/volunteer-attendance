@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { sb } from '../lib/supabase';
 import { COMMS, ST, TARGET_LABELS, exportEventReportExcel, fmt, today, triggerPush } from './utils';
 import { exportXlsx } from './excel';
@@ -8,19 +8,23 @@ import { EventAttendeesModal } from './EventAttendeesModal';
 
 function CardScanner({ day, kind, say, onScanned, onClose }) {
   const [last, setLast] = useState('');
+  const refs = useRef({ say, onScanned, onClose });
+  refs.current = { say, onScanned, onClose };
 
   useEffect(() => {
-    let sc, lock = false, stopped = false;
+    let sc = null, lock = false, stopped = false;
     (async () => {
       const { Html5Qrcode } = await import('html5-qrcode');
+      if (stopped) return;
       sc = new Html5Qrcode('card-reader');
       try {
         await sc.start({ facingMode: 'environment' }, { fps: 10, qrbox: 220 }, async t => {
           if (lock || stopped) return;
           lock = true;
           const { data, error } = await sb.rpc('scan_member_card', { p_day: day, p_card_code: t, p_kind: kind });
+          if (stopped) return;
           if (error) {
-            say(error.message);
+            refs.current.say(error.message);
           } else {
             const msg = data?.action === 'checked_out'
               ? `تم انصراف ${data.name} ✅`
@@ -28,18 +32,24 @@ function CardScanner({ day, kind, say, onScanned, onClose }) {
                 ? `حضر (متأخر): ${data.name} ⏱️`
                 : `تم تسجيل حضور: ${data?.name} ✅`;
             setLast(msg);
-            say(msg);
-            onScanned();
+            refs.current.say(msg);
+            refs.current.onScanned();
           }
           setTimeout(() => { lock = false; }, 1600);
         }, () => {});
+        if (stopped) { try { if (sc.isScanning) await sc.stop(); } catch {} }
       } catch {
-        say('تعذر فتح الكاميرا، تأكد من صلاحيات الكاميرا');
-        onClose();
+        if (!stopped) {
+          refs.current.say('تعذر فتح الكاميرا، تأكد من صلاحيات الكاميرا');
+          refs.current.onClose();
+        }
       }
     })();
-    return () => { stopped = true; try { sc && sc.isScanning && sc.stop(); } catch {} };
-  }, [day, kind, say, onScanned, onClose]);
+    return () => {
+      stopped = true;
+      try { if (sc && sc.isScanning) sc.stop().catch(() => {}); } catch {}
+    };
+  }, [day, kind]);
 
   return (
     <Portal>
@@ -304,7 +314,7 @@ export function Report({ say, me, ask, focusDayId, liveTick }) {
           >
             {bulkMode ? '✖️ إغلاق الجماعي' : '☑️ تسجيل جماعي سريع'}
           </button>
-          {d.day === today() && (
+          {d.day === today() && (hb || d.events.target_scope !== 'BOARD') && (
             <>
               <button type="button" className="btn sm" onClick={() => setScanCard('in')}>
                 <Icon name="qr" size={15} /> مسح كارنيه (حضور)

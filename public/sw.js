@@ -1,4 +1,4 @@
-const CACHE_NAME = 'va-shell-v9';
+const CACHE_NAME = 'va-shell-v10';
 const SHELL_ASSETS = [
   '/',
   '/logo.png',
@@ -51,10 +51,12 @@ self.addEventListener('fetch', event => {
   }
 
   if (
-    url.pathname.startsWith('/_next/static/') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.css') ||
-    url.pathname.endsWith('.js')
+    url.pathname !== '/sw.js' && (
+      url.pathname.startsWith('/_next/static/') ||
+      url.pathname.endsWith('.png') ||
+      url.pathname.endsWith('.css') ||
+      url.pathname.endsWith('.js')
+    )
   ) {
     event.respondWith(
       caches.match(req).then(cached => {

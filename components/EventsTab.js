@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { sb } from '../lib/supabase';
 import { EVENT_TARGETS, GRACE_OPTIONS, RSVP_CUTOFF_PRESETS, TARGET_LABELS, eventInviteText, exportEventReportExcel, fmt, fmtClock, formatCutoffLabel, today, triggerPush } from './utils';
@@ -10,19 +10,23 @@ import { RsvpListModal } from './RsvpListModal';
 function QR({ day, kind, title, onClose, say }) {
   const [t, setT] = useState('');
   const [n, setN] = useState(20);
+  const refs = useRef({ onClose, say });
+  refs.current = { onClose, say };
 
   useEffect(() => {
+    let alive = true;
     const g = async () => {
       const { data, error } = await sb.rpc('new_qr', { p_day: day, p_kind: kind });
-      if (error) { say(error.message); onClose(); return; }
+      if (!alive) return;
+      if (error) { refs.current.say(error.message); refs.current.onClose(); return; }
       setT(data || '');
       setN(20);
     };
     g();
     const a = setInterval(g, 20000);
     const b = setInterval(() => setN(x => (x > 0 ? x - 1 : 0)), 1000);
-    return () => { clearInterval(a); clearInterval(b); };
-  }, [day, kind, onClose, say]);
+    return () => { alive = false; clearInterval(a); clearInterval(b); };
+  }, [day, kind]);
 
   return (
     <Portal>
@@ -430,19 +434,25 @@ export function Events({ say, me, ask, liveTick }) {
             <div className="gap" style={{ marginTop: 8 }}>
               {[...e.event_days].sort((a, b) => a.day.localeCompare(b.day)).map(d => (
                 <div key={d.id} className="gap" style={{ width: '100%', paddingTop: 6, borderTop: '1px dashed var(--tint)' }}>
-                  <button
-                    className={'btn sm' + (d.day === today() ? '' : ' ghost')}
-                    onClick={() => setQr({ day: d.id, kind: 'in', title: `${e.name} — ${d.day}` })}
-                  >
-                    QR دخول {d.day}
-                  </button>
-                  {e.track_checkout && (
-                    <button
-                      className="btn sm purple"
-                      onClick={() => setQr({ day: d.id, kind: 'out', title: `${e.name} — ${d.day}` })}
-                    >
-                      QR انصراف
-                    </button>
+                  {(hb || e.target_scope !== 'BOARD') ? (
+                    <>
+                      <button
+                        className={'btn sm' + (d.day === today() ? '' : ' ghost')}
+                        onClick={() => setQr({ day: d.id, kind: 'in', title: `${e.name} — ${d.day}` })}
+                      >
+                        QR دخول {d.day}
+                      </button>
+                      {e.track_checkout && (
+                        <button
+                          className="btn sm purple"
+                          onClick={() => setQr({ day: d.id, kind: 'out', title: `${e.name} — ${d.day}` })}
+                        >
+                          QR انصراف
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="tag comm">يوم {d.day} — إدارة الـ QR عبر High Board</span>
                   )}
                   {hb && (
                     <button

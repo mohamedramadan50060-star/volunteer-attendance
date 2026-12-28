@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { sb } from '../lib/supabase';
 import { REACTIONS, TARGET_LABELS, addMinutesToTime, cairoTimeNow, fmt, fmtClock, fmtTime, formatRemaining, getDeviceId, getTier, isEvaluated, isNotExpired, today, triggerPush } from './utils';
 import { Tag, Portal } from './ui';
@@ -282,35 +282,47 @@ export function Home({ say, me, alerts, onGoAdmin, onGoTab, ask, onOpenCard, onD
 }
 
 function Scanner({ say, onClose, onLockedLate }) {
+  const refs = useRef({ say, onClose, onLockedLate });
+  refs.current = { say, onClose, onLockedLate };
+
   useEffect(() => {
-    let sc, done = false;
+    let sc = null, done = false, cancelled = false;
     (async () => {
       const { Html5Qrcode } = await import('html5-qrcode');
+      if (cancelled) return;
       sc = new Html5Qrcode('reader');
       try {
         await sc.start({ facingMode: 'environment' }, { fps: 12, qrbox: 220 }, async t => {
-          if (done) return;
+          if (done || cancelled) return;
           done = true;
           try { await sc.stop(); } catch {}
           const { data, error } = await sb.rpc('scan', { p_token: t, p_device_id: getDeviceId() });
+          if (cancelled) return;
           if (error) {
             if (error.message && error.message.startsWith('LATE_LOCKED:')) {
-              onLockedLate(error.message.split('LATE_LOCKED:')[1].trim());
+              refs.current.onLockedLate(error.message.split('LATE_LOCKED:')[1].trim());
               return;
             }
-            say(error.message);
-          } else if (data === 'checked_out') say('تم تسجيل انصرافك وحساب ساعاتك ✅');
-          else if (data === 'late') say('تم تسجيل الحضور (متأخر) ⏱️');
-          else say('تم تسجيل حضورك بنجاح ✅');
-          onClose();
+            refs.current.say(error.message);
+          } else if (data === 'checked_out') refs.current.say('تم تسجيل انصرافك وحساب ساعاتك ✅');
+          else if (data === 'late') refs.current.say('تم تسجيل الحضور (متأخر) ⏱️');
+          else refs.current.say('تم تسجيل حضورك بنجاح ✅');
+          refs.current.onClose();
         }, () => {});
+        if (cancelled) { try { if (sc.isScanning) await sc.stop(); } catch {} }
       } catch {
-        say('تعذر فتح الكاميرا، تأكد من السماح بالوصول إليها');
-        onClose();
+        if (!cancelled) {
+          refs.current.say('تعذر فتح الكاميرا، تأكد من السماح بالوصول إليها');
+          refs.current.onClose();
+        }
       }
     })();
-    return () => { done = true; try { sc && sc.isScanning && sc.stop(); } catch {} };
-  }, [say, onClose, onLockedLate]);
+    return () => {
+      cancelled = true;
+      done = true;
+      try { if (sc && sc.isScanning) sc.stop().catch(() => {}); } catch {}
+    };
+  }, []);
 
   return (
     <Portal>

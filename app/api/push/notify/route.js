@@ -63,7 +63,7 @@ export async function POST(req) {
     );
 
     if (expired.length > 0) {
-      await sb.rpc('cleanup_push_endpoints', { p_endpoints: expired }).catch(() => {});
+      try { await sb.rpc('cleanup_push_endpoints', { p_endpoints: expired }); } catch {}
     }
 
     return NextResponse.json({ sent, total: list.length });

@@ -82,7 +82,7 @@ export function Dialog({ modal, onClose }) {
   if (!modal) return null;
   const submit = e => {
     e.preventDefault();
-    if (modal.type === 'prompt' && !val.trim()) return;
+    if (modal.type === 'prompt' && !modal.optional && !val.trim()) return;
     modal.onConfirm && modal.onConfirm(modal.type === 'prompt' ? val.trim() : true);
     onClose();
   };

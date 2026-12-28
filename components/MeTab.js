@@ -31,6 +31,7 @@ export function Me({ me, say, reload, out }) {
     e.preventDefault();
     const cleanNid = dig(f.national_id);
     if (!/^\d{14}$/.test(cleanNid)) return say('الرقم القومي لازم 14 رقم');
+    if (f.name.trim().length < 2) return say('اكتب الاسم بالكامل');
     if (f.faculty && !OFFICIAL_FACULTIES.includes(f.faculty)) return say('اختر الكلية من القائمة الرسمية');
     if (f.year && !yearOptions.includes(f.year)) return say('الفرقة غير متوافقة مع الكلية المختارة');
     setBusy(true);
